@@ -358,8 +358,8 @@ opencode2 service --help | grep -E '^  (start|restart|status|stop)'
 # esperado: start, restart, status, stop
 
 # Observação do autostart (após rodar qualquer cliente V2)
-ps -eo pid,args | grep -E '[s]erve --service|[o]pencode2 serve'
-# esperado: /.l2s/.l2s.opencode0001.0002 serve --service  (ver seção 12.3)
+ps -eo pid,comm,args | grep -vE '^\s*[0-9]+\s+(bash|sh|dash|zsh|ksh)\s' | grep -cE "[s]erve --service|[o]pencode2 serve|[o]pencode2-latest serve"
+# esperado: 1 (o serviço compartilhado; cmdline: /.l2s/.l2s.opencode0001.0002 serve --service — ver seção 12.3)
 ```
 
 **Resultado esperado:**
@@ -581,19 +581,21 @@ ls -l /proc/<pid>/fd | grep -E 'opencode.*\.db|opencode\.log'
 /.l2s/.l2s.opencode0001.0002 serve --service
 ```
 
-Esse cmdline **não** contém `opencode serve` nem `opencode2` — um `grep` por esses nomes reportaria `0` (falso negativo) e deixaria o serviço vivo. O padrão correto de detecção é:
+Esse cmdline **não** contém `opencode serve` nem `opencode2` — um `grep` por esses nomes reportaria `0` (falso negativo) e deixaria o serviço vivo. O padrão de detecção validado filtra por `comm` (executável) para excluir os subshells do `$(...)`:
 
 ```bash
-ps -eo pid,args | grep -cE "[s]erve --service|[o]pencode2 serve"
+ps -eo pid,comm,args | grep -vE '^\s*[0-9]+\s+(bash|sh|dash|zsh|ksh)\s' | grep -cE "[s]erve --service|[o]pencode2 serve|[o]pencode2-latest serve"
 # esperado: 0 após o stop
 ```
+
+> **Nota:** o filtro é por `comm` (executável), **não** por PID. O `$(...)` cria subshells cujo cmdline é herdado do shell pai e contém o literal do próprio comando — um filtro por PID (`grep -vE "^\s*$$\s"`) exclui só o shell pai e produz falso positivo **não-determinístico** (1, 2 ou 9 conforme quantos subshells estavam vivos). O `comm` do processo real (`opencode2-lates`, truncado a 15 chars) e o do daemon compartilhado (`.l2s.opencode0001.0002`) **não são shell**, então o filtro não os mascara.
 
 **Como comprovar:**
 
 ```bash
 # Com o serviço de pé
-ps -eo pid,args | grep -E "[s]erve --service|[o]pencode2 serve"
-# esperado: /.l2s/.l2s.opencode0001.0002 serve --service
+ps -eo pid,comm,args | grep -vE '^\s*[0-9]+\s+(bash|sh|dash|zsh|ksh)\s' | grep -cE "[s]erve --service|[o]pencode2 serve|[o]pencode2-latest serve"
+# esperado: 1 (serviço de pé — cmdline: /.l2s/.l2s.opencode0001.0002 serve --service)
 
 # Comando canônico de parada
 opencode2 service stop
