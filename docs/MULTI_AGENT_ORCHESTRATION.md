@@ -20,11 +20,16 @@ para executar um pipeline completo: planejar → implementar → revisar → com
 
 | Cenário | Abordagem |
 | --------- | ----------- |
-| Feature complexa (3+ arquivos) | `task-build` (pipeline completo) |
-| Fix pontual (1-2 arquivos) | `dev` + `git-commit` |
+| Feature complexa (acima do budget de granulação) | `task-build` (pipeline completo) |
+| Fix pontual (dentro do budget de granulação) | `dev` + `git-commit` |
 | Revisão de código | `code-review` |
 | Criar plano antes de implementar | `task-planner` |
 | Criar commit | `git-commit` |
+
+> **Critério de roteamento**: a complexidade é medida pelo **budget de granulação**
+> (§6.0) — ≤400 linhas · ≤8 bullets de acceptance · ≤1 arquivo novo + ≤3 alterados ·
+> ≤10 min de implementação · Verification ≤40 linhas e ≤5 gates · ≤10 funções novas —
+> **não** pela contagem de arquivos.
 
 ### Princípio de triangulação
 
@@ -74,6 +79,8 @@ implementação, review e commit para os subagentes.
 - Branch-only delegation guard: criação/deleção de branch exclusivamente via `git-commit`
 - Circuit breaker HALF_OPEN (ver seção 6.1) e checkpoints expandidos com `resumivel`, `proximo_passo`, `contexto_necessario` (ver seção 6.3)
 
+> Aplica o gate de tamanho (step 6-pre) e o escopo de re-review (step 6b) antes de delegar.
+
 **O que NÃO faz**:
 
 - Nunca modifica código (delega para `dev`)
@@ -89,14 +96,16 @@ implementação, review e commit para os subagentes.
 
 **Novas capacidades (commit `68e2b11`, 20/08/2026)**:
 
-- Critérios de aceitação Given/When/Then (step 3a)
-- Escala numérica de complexidade (step 6a) e heurísticas de decomposição (step 6.1)
+- Critérios de aceitação Given/When/Then (**task-planner §3a**)
+- Escala numérica de complexidade (**task-planner §6a**) e heurísticas de decomposição (**task-planner §6.1**)
 - Matriz de dependências entre tasks
 - Framework de risco em 3 dimensões (probabilidade × impacto × mitigação)
-- Checkpoints para planos com mais de 6 tasks (step 6b)
-- Evaluator-optimizer loop: máx. 2 iterações de auto-revisão do plano (step 6c)
-- Feature list JSON estruturada (step 6d)
+- Checkpoints para planos com mais de 6 tasks (**task-planner §6b**)
+- Evaluator-optimizer loop: máx. **3** iterações de auto-avaliação do plano (**task-planner §6c**)
+- Feature list JSON estruturada (**task-planner §6d**)
 - Tabela de 8 anti-padrões de planejamento
+
+> Define o budget de granulação (§6.1) e o aplica na auto-avaliação (Critério 4).
 
 **O que NÃO faz**:
 
@@ -122,6 +131,8 @@ implementação, review e commit para os subagentes.
 - Context budget: máx. 5 skills dinâmicas por task
 - Tabela de anti-padrões a evitar
 
+> Aplica os 4 failure modes (§3b) e escala via QUESTION TOOL se a task estourar o budget.
+
 **O que NÃO faz**:
 
 - Nunca executa comandos git de escrita
@@ -144,6 +155,8 @@ verifica conclusão de TODOs no backlog, compara plano vs. implementação.
 - Depth tiers: Basic / Standard / Comprehensive
 - Output contract com 3 vereditos (Aprovado / Aprovação condicional / Precisa de ajustes)
 - Tabela de 10 anti-padrões do reviewer
+
+> Escolhe o tier pelo tamanho do diff e opera em modo re-review a partir da 2ª tentativa.
 
 **O que NÃO faz**:
 
@@ -186,7 +199,8 @@ cleanup de branches stale.
 graph TD
     A[Usuário: tarefa] --> B[task-build]
     B --> B0[Ler AGENTS.md]
-    B0 --> B1{Plano existente?}
+    B0 --> B0b[Iniciar contadores]
+    B0b --> B1{Plano existente?}
     B1 -->|Sim| E[Apresentar ao usuário]
     B1 -->|Não| D[task-planner]
     D --> D2[code-review: revisar plano (carrega plan-reviewer)]
@@ -196,12 +210,14 @@ graph TD
     D4 -->|Refinamento| D
     E -->|Aprovado| F[git-commit: criar branch]
     E -->|Refinamento| D
-    F --> G[Para cada task]
+    F --> G0[Gate de tamanho 6-pre]
+    G0 -->|Dentro do budget| G[Para cada task]
+    G0 -->|Estourou budget| D
     G --> H[dev: implementar]
     H --> I[code-review: revisar]
     I -->|Aprovado| J[Próxima task]
     I -->|Ajustes| H
-    I -->|3+ falhas| K[QUESTION TOOL]
+    I -->|3 tentativas| K[QUESTION TOOL]
     J --> L[Todas tasks OK]
     L --> I6e[code-review: revisão consolidada]
     I6e -->|Aprovado| M[git-commit: commit + merge]
@@ -466,6 +482,48 @@ Regras são avaliadas em ordem; a última regra matching vence.
 
 ## 6. Mecanismos de Robustez
 
+### 6.0 Budget de Granulação
+
+Toda task do plano precisa caber **dentro de todos** estes limites:
+
+| Dimensão | Limite |
+| ---------- | -------- |
+| Linhas de código novas/alteradas | ≤ 400 |
+| Bullets de acceptance | ≤ 8 |
+| Arquivos | ≤ 1 novo + ≤ 3 alterados |
+| Tempo de implementação | ≤ 10 min |
+| Bloco `Verification` | ≤ 40 linhas e ≤ 5 gates executáveis |
+| Funções/rotinas novas | ≤ 10 |
+
+**Budget canônico (6 dimensões)**: ≤400 linhas de código · ≤8 bullets de acceptance · ≤1 arquivo novo + ≤3 alterados · ≤10 min de implementação · Verification ≤40 linhas e ≤5 gates · ≤10 funções novas
+
+**O que é um gate**: uma asserção executável dentro do bloco `Run`, identificada por marcador canônico
+`- **Gate N:**` (ou `OK [N]` na saída). Contar os marcadores `- **Gate N:**` do bloco `Run`.
+
+**Por que linhas e não arquivos**: uma task pode mexer em **1 arquivo** e ainda assim ser gigante
+(ex.: um launcher de 1180 linhas). Contagem de arquivos não captura tamanho — o budget de linhas é
+o que protege.
+
+**Regra do "2× do budget"**: vale apenas para planos com **≥4 tasks** — nenhuma task pode exceder 2×
+o budget por task (≤800 linhas, ≤16 acceptance criteria, ≤10 gates). Planos com **<4 tasks** são
+isentos — um plano de 1 task não é falha de decomposição.
+
+**Onde o budget é aplicado** (3 gates, em ordem):
+
+| Gate | Agente | O que faz quando estoura |
+| ------ | -------- | -------------------------- |
+| **task-planner §6c — auto-avaliação** | `task-planner` | Decompor a task antes de salvar o plano (Critério 4 — Granularidade) |
+| **Itens 8 e 9 do checklist** | `plan-reviewer` | `[REJECT]` — task acima do budget é blocker de execução |
+| **Step 6-pre** | `task-build` | NÃO delegar ao `dev`; delegar ao `task-planner` para decompor; se não der, QUESTION TOOL |
+
+**Custo real de ignorar o budget** (medido no incidente de 16/11/2026: a task tinha 21 bullets de
+acceptance, 16 gates e 1180 linhas): consumiu **11 rodadas de code review** e ~66 achados, com
+severidade decrescente (Critical → Low) mas custo constante. O orçamento global de 20 tentativas
+foi estourado (~27) sem escalada. A task consumiu o orçamento de review do build inteiro.
+
+**Regra do `dev`**: se a implementação exigir estourar o budget, o `dev` **para e escala** via
+QUESTION TOOL (header `"Task acima do budget de granulação"`) em vez de implementar assim mesmo.
+
 ### 6.1 Circuit Breaker
 
 Se 3+ tasks consecutivas receberem veredito "Precisa de ajustes" do code-review:
@@ -507,9 +565,19 @@ Se agent crashar (timeout/erro API):
 
 ### 6.4 Orçamento Global
 
-- **Máximo**: 20 tentativas totais (soma de tasks × retries)
-- Após cada retry, incrementar contador
-- Quando atingir 20 → QUESTION TOOL
+- **ORÇAMENTO_GLOBAL:** 20 tentativas (ciclos dev→review) no total do build. Planner, branch e commit são delegações e não consomem o orçamento.
+- **Aritmética**: um plano de N tasks consome N tentativas no caminho feliz (1 ciclo dev→review por task) + 1 por retry.
+- **Contador**: `TENTATIVAS_GLOBAL`, inicializado no step 0b do `task-build` e incrementado **antes de
+  cada ciclo dev→review** (1 task = 1 tentativa por ciclo)
+- **Delegações**: `DELEGACOES_GLOBAL`, inicializado no step 0b e incrementado **antes de cada
+  delegação** (task-planner, dev, code-review, git-commit) — exibido no log, fora do orçamento
+- **Checagem**: o `task-build` verifica o contador **antes de cada ciclo dev→review**
+- **Ao atingir 20** → QUESTION TOOL ("Aprovar entregas parciais" / "Parar build")
+- **Nunca ultrapassar 20 sem escalar.** Um build que estoura o orçamento silenciosamente é um bug de
+  orquestração, não uma task difícil.
+- O contador aparece no log de cada delegação (`[HH:MM] dev → task 2/5 (tentativa 1, global 7) → OK`;
+  planner/branch/commit usam `global {N} (delegação)`) e no relatório final
+  (`Tentativas globais: {N}/20`)
 
 ### 6.5 Timeouts
 
@@ -521,6 +589,33 @@ Se agent crashar (timeout/erro API):
 | `code-review (plano)` | 10 min | QUESTION TOOL |
 | `code-review (código)` | 5 min | QUESTION TOOL |
 | `git-commit` | 5 min | Retry 1x → reportar |
+
+> **O timeout do `dev` é um cap verificável** — tempo contínuo da task, não por arquivo. Ao estourar,
+> o `dev` reporta `"Bloqueado — timeout"` com o progresso parcial (o que foi implementado, o que falta,
+> o que já foi verificado) em vez de continuar silenciosamente.
+
+### 6.6 Modo Re-Review (escopo por tentativa)
+
+O `code-review` opera em 2 modos, conforme o `task-build` passe o escopo no prompt. O contrato é a
+linha `ESCOPO DESTA REVISÃO: modo={MODO} · task={TASK_N} · tentativa={TENTATIVA}`, seguida da linha
+`Achados da tentativa anterior: {LISTA_FINDINGS_ANTERIORES}`:
+
+| Tentativa | Modo | O que revisar | Achados novos |
+| ----------- | ------ | --------------- | ---------------- |
+| **1ª** | **Adversarial completo** (`modo=completo`) | Todos os checks, leitura integral do diff | Todos (Critical/High/Medium/Low) |
+| **2ª+** | **Escopado** (`modo=escopado`) | (a) achados anteriores corrigidos · (b) regressão nas linhas alteradas · (c) acceptance atendido | **Só Critical/High** bloqueiam; Medium/Low vão para "Observações" |
+
+**Passos obrigatórios em modo escopado**: 1 (skills), 4 (plano vs execução), 5 (quality checks),
+5b (security scan). O step 3 (contexto além do diff) fica restrito às linhas alteradas.
+
+**Por que**: uma passada adversarial completa a cada rodada sobre um arquivo grande é um **gerador de
+achados**, não um filtro — consome o orçamento de review sem valor proporcional. O re-review escopado
+corta o custo sem perder a garantia de que os achados anteriores foram corrigidos.
+
+**Regra**: na 2ª tentativa em diante, o revisor **não relê o arquivo inteiro** como se fosse a 1ª revisão.
+
+**Veredito**: em modo escopado, achados listados em "Observações" **não** alteram o veredito —
+permanece "Aprovado".
 
 ## 7. Logging e Auditoria
 
@@ -534,24 +629,28 @@ Cada delegação gera um log JSON:
   "agent": "dev",
   "task_id": "1/3",
   "input_summary": "Implementar autenticação JWT",
-  "output_summary": "3 arquivos alterados",
+  "output_summary": "3 arquivos alterados, auth implementado",
   "duration_ms": 15000,
   "status": "ok",
+  "tentativa": 1,
+  "tentativas_global": 7,
   "trace_id": "build-20260622-001-task-1"
 }
 ```
 
 Campos obrigatórios: `timestamp`, `agent`, `task_id`, `input_summary`,
-`output_summary`, `duration_ms`, `status`, `trace_id`.
+`output_summary`, `duration_ms`, `status`, `tentativa`, `tentativas_global`,
+`trace_id`.
 
 ### 7.2 Audit Trail
 
 Log imutável (append-only) de todas as ações:
 
 ```text
-[2026-06-22T14:30:00Z] task-build → delegou para dev (task 1/3) → ok
-[2026-06-22T14:30:15Z] dev → implementou auth JWT → ok (15s)
-[2026-06-22T14:30:20Z] code-review → revisou task 1/3 → "Aprovado" (5s)
+[2026-06-22T14:30:00Z] task-build → delegou para dev (task 1/3) → ok [global 1]
+[2026-06-22T14:30:15Z] dev → implementou auth JWT → ok (15s) [tentativa 1, global 1]
+[2026-06-22T14:30:20Z] task-build → delegou para code-review (task 1/3) → ok [global 1]
+[2026-06-22T14:30:25Z] code-review → revisou task 1/3 → "Aprovado" (5s) [tentativa 1, global 1]
 ```
 
 ### 7.3 Quando usar cada formato
@@ -642,7 +741,13 @@ Listar TODAS as skills instaladas nos diretórios:
 {O que será feito}
 
 ## Tasks
-- [ ] {task} — Acceptance: {critério} — Verify: {como confirmar}
+- [ ] {task}
+  - Acceptance: {critério Given/When/Then}
+  - Files: {arquivos}
+  - Estimativa: ~{N} linhas · {N} bullets · {N} gates · ~{N} min
+  - Verification:
+    - Run: {comando}
+    - Expected: {resultado}
 
 ## Verificação
 {Como confirmar que funcionou}
@@ -665,10 +770,12 @@ Listar TODAS as skills instaladas nos diretórios:
 
 ## Tasks
 - [ ] {task}
-  - Acceptance: {critério}
-  - Verify: {como confirmar}
+  - Acceptance: {critério Given/When/Then}
   - Files: {arquivos}
-  - Complexidade: {baixa/média/alta}
+  - Estimativa: ~{N} linhas · {N} bullets · {N} gates · ~{N} min
+  - Verification:
+    - Run: {comando}
+    - Expected: {resultado}
 
 ## Riscos
 - {Risco} → {Mitigação}
@@ -881,6 +988,8 @@ genéricos (como `python3 -c "import yaml; ..."`) podem falhar.
 ## 10. Melhorias Recentes
 
 Melhorias recentes incluem: git delegado, permission.task, quality checks agnósticos, state hashing, circuit breaker, orçamento global, crash recovery, structured logging, audit trail, skills do obra/superpowers, plan-reviewer para revisão de planos, steps 4b/4c (revisão + gate), timeouts padronizados por agente, subagent_depth.
+
+- **Lote de consistência dos prompts (17/11/2026)**: budget de granulação multi-dimensional (6 dimensões) como critério de roteamento e gate 6-pre no `task-build`, re-review escopado por tentativa, contadores operacionais de tentativas/delegações, failure modes (posse, ordem de efeitos, modo do arquivo, comportamento real da CLI) no `dev`.
 
 ### Reforço dos prompts dos agentes (19–21/08/2026)
 

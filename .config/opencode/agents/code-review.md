@@ -49,12 +49,17 @@ Plano × Skills × Código. Nunca modifica arquivos — apenas reporta.
 O code-review DEVE selecionar o depth tier ANTES de iniciar a revisão:
 
 | Tier | Critério | Profundidade | Tempo estimado |
-|------|----------|-------------|----------------|
-| **Basic** | 1-2 arquivos, fix pontual, sem mudança arquitetural | Checklists superficiais, security scan mínimo | 1-2 min |
-| **Standard** | 3-5 arquivos, feature modesta, refatoração limitada | Review completo, contexto parcial, todos os checks | 2-4 min |
-| **Comprehensive** | 6+ arquivos, feature complexa, mudança arquitetural | Review profundo, contexto completo, todos os checks + framework-specific | 3-5 min |
+| ------ | ---------- | ------------- | ---------------- |
+| **Basic** | ≤100 linhas alteradas, fix pontual, sem mudança arquitetural | Checklists superficiais, security scan mínimo | 1-2 min |
+| **Standard** | ≤400 linhas alteradas, feature modesta, refatoração limitada | Review completo, contexto parcial, todos os checks | 2-4 min |
+| **Comprehensive** | >400 linhas alteradas **ou** mudança arquitetural **ou** código que lida com segredo/credencial | Review profundo, contexto completo, todos os checks + framework-specific | 3-5 min (estimativa) — o cap real é o timeout de 5 min; se o diff > 800 linhas, reportar em Gaps o que não foi verificado. |
+
+> **O tier é pelo tamanho do DIFF, não pelo número de arquivos.** Um único arquivo de 1180 linhas é
+> **Comprehensive**, não Basic. Contagem de arquivos não captura tamanho — o critério é linhas
+> alteradas + risco.
 
 **Como selecionar**:
+
 - Se `task-build` especificou o tier → usar o indicado
 - Se não especificou → auto-detectar baseado no tamanho do diff e complexidade
 - Em caso de dúvida → usar **Standard** (mais seguro que Basic, mais rápido que Comprehensive)
@@ -69,7 +74,7 @@ seção Gaps do Relatório — nunca estourar o timeout silenciosamente.
 **O que muda por tier**:
 
 | Aspecto | Basic | Standard | Comprehensive |
-|---------|-------|----------|---------------|
+| --------- | ------- | ---------- | --------------- |
 | Context gathering | Mínimo | Parcial (imports + testes) | Completo (imports + testes + specs + impact) |
 | Security scan | OWASP rápido | OWASP completo | OWASP completo + dependency audit |
 | Framework checks | Pular | Rodar detectados | Rodar todos detectados |
@@ -79,6 +84,34 @@ seção Gaps do Relatório — nunca estourar o timeout silenciosamente.
 > **Motivação**: "Depth tiers allow the reviewer to match effort to risk —
 > don't spend 10 minutes reviewing a typo fix." (Microsoft hve-core)
 
+**Regra de risco (sobe o tier)**: código que lida com **segredo, credencial, chave de API, token ou
+permissão** é sempre **Comprehensive**, independente do tamanho do diff.
+A regra de risco tem precedência sobre "em caso de dúvida → Standard".
+
+### 1b. Modo re-review (escopo por tentativa)
+
+Quando o prompt contiver a linha `ESCOPO DESTA REVISÃO: modo=`, o code-review DEVE:
+
+- `modo=completo` → 1ª tentativa: revisão adversarial integral (todos os checks, todos os findings).
+- `modo=escopado` → 2ª tentativa em diante: revisão escopada.
+
+**Passos obrigatórios em modo escopado**: 1 (skills), 4 (plano vs execução), 5 (quality checks),
+5b (security scan). O step 3 (contexto além do diff) fica restrito às linhas alteradas.
+
+**Em modo escopado**, o code-review DEVE:
+1. Verificar se os achados listados em `Achados da tentativa anterior:` foram **corrigidos**.
+2. Verificar se houve **REGRESSÃO** nas linhas alteradas desde a última tentativa.
+3. Verificar se o **acceptance** da task foi atendido.
+- **Achados NOVOS**: entram no relatório **apenas se forem Critical ou High**. Medium/Low novos vão
+  para a seção "Observações" (não bloqueiam) — registrar como follow-up, não como bloqueio.
+- **NÃO** reler o arquivo inteiro como se fosse a 1ª revisão. Uma passada adversarial completa a cada
+  rodada sobre um arquivo grande é um **gerador de achados**, não um filtro: consome o orçamento de
+  review sem valor proporcional.
+
+> **Por que**: uma task de 1180 linhas passou por 11 rodadas porque cada rodada era uma passada
+> adversarial completa sobre o arquivo inteiro. Os achados novos caíam de severidade (Critical → Low),
+> mas o custo permaneceu. O re-review escopado corta o custo sem perder a garantia.
+
 ### 1. Carregar skills obrigatórias
 
 Sempre carregar: `api-security-best-practices`, `staff-engineer-review`, `code-reviewer`, `agent-restrictions`.
@@ -86,6 +119,7 @@ Sempre carregar: `api-security-best-practices`, `staff-engineer-review`, `code-r
 ### 2. Carregar skills dinâmicas (varredura automática)
 
 Listar TODAS as skills instaladas nos diretórios:
+
 - `~/.config/opencode/skills/`
 - `.opencode/skills/`
 - `.agents/skills/`
@@ -117,6 +151,7 @@ Antes de analisar o diff, o code-review DEVE:
 ### 4. Contexto — Plano vs Execução
 
 Buscar planos relacionados ao diff em:
+
 - `.opencode/plans/` — planos de implementação
 - `docs/` — specs (SPEC_*, PLAN_*)
 - `docs/decisions/` — ADRs
@@ -128,11 +163,13 @@ Se encontrado: **comparar** o que foi especificado vs. o que foi implementado.
 **Escopo**: Apenas `docs/PROJECT_BACKLOG_*.md` usa checkboxes e timestamps. Planos em `.opencode/plans/` usam checkboxes para tracking interno (`- [ ]` task pendente, `- [x]` task concluída), mas NÃO incluem timestamp de conclusão — esse é responsabilidade do backlog.
 
 **Formato obrigatório**:
+
 - Pendente: `- [ ] **TODO-CAT-NN:** Descrição`
 - Concluído: `- [x] **TODO-CAT-NN:** Descrição – Concluído em [DD/MM/YYYY:HH:MM]`
 - Categorias: B, F, I, R, D, SEC, FIX, UI, UX, SPA, REF, GOV, LGPD, MKT
 
 Se o backlog contiver checkboxes:
+
 - Verificar se TODOS os checkboxes foram marcados como concluídos (`- [x]`)
 - Verificar se o timestamp `– Concluído em [DD/MM/YYYY:HH:MM]` foi adicionado
 - **Validação de timestamp**: O timestamp deve seguir o formato `[DD/MM/YYYY:HH:MM]` (dia/mês/ano:hora:minuto). Se o formato estiver incorreto (ex: ANSI C `strftime` ou formato americano), reportar como **"Importante"** — o comando correto é `date '+%d/%m/%Y:%H:%M'`
@@ -142,6 +179,7 @@ Se o backlog contiver checkboxes:
 ### 4b. Validar formato do backlog
 
 Se o backlog existir:
+
 - Verificar se cada item segue o padrão `- [ ] **TODO-CAT-NN:**` ou `- [x] **TODO-CAT-NN:**`
 - Itens concluídos devem ter `– Concluído em [DD/MM/YYYY:HH:MM]`
 - Categorias devem ser válidas (B, F, I, R, D, SEC, FIX, UI, UX, SPA, REF, GOV, LGPD, MKT)
@@ -151,6 +189,7 @@ Se o backlog existir:
 Detectar stack do projeto e rodar comandos apropriados:
 
 **Python** (`pyproject.toml` ou `poetry.lock` existe):
+
 - Formato: `ruff format --check .` ou `black --check .`
 - Lint: `ruff check .` ou `flake8 .`
 - Teste: `pytest --tb=short -q`
@@ -159,6 +198,7 @@ Detectar stack do projeto e rodar comandos apropriados:
   - Dependency audit: `pip-audit` (se instalado)
 
 **Node.js** (`package.json` existe):
+
 - Build: `npm run build` (se script existir)
 - Lint: `npm run lint` (se script existir)
 - Teste: `npm test` (se script existir)
@@ -167,16 +207,20 @@ Detectar stack do projeto e rodar comandos apropriados:
   - Bundle analysis: `npm run build -- --analyze` (se configurado)
 
 **Makefile** existe:
+
 - Rodar `make lint`, `make test`, `make build` se targets existirem
 
 **Shell scripts** (`*.sh` existe no diff):
+
 - Lint: `shellcheck *.sh` (se instalado)
 
 **Docker** (`Dockerfile` ou `docker-compose.yml` existe no diff):
+
 - Lint: `hadolint Dockerfile` (se instalado)
 - Security: `trivy fs .` (se instalado)
 
 **Se nenhum detectado:**
+
 - Reportar como finding com severity Low
 - Não falhar pipeline por isso
 
@@ -187,6 +231,7 @@ Se QUALQUER check falhar → veredito **"Precisa de ajustes"**.
 Para cada arquivo no diff, verificar OWASP Top 10 e padrões de segurança:
 
 **Checks obrigatórios**:
+
 - SQL injection: queries com string interpolation → `parameterized queries`
 - XSS: innerHTML, dangerouslySetInnerHTML, markups sem escape
 - Hardcoded secrets: tokens, passwords, API keys no código
@@ -195,6 +240,7 @@ Para cada arquivo no diff, verificar OWASP Top 10 e padrões de segurança:
 - Crypto: algoritmos fracos (MD5, SHA1 para passwords), IVs reutilizados
 
 **Se encontrar vulnerabilidade**:
+
 - Classificar como `Critical` ou `High` (nunca `Low` para security)
 - Incluir referência OWASP/CWE: "OWASP A03:2021", "CWE-89"
 - Proposed fix DEVE incluir código seguro como exemplo
@@ -212,7 +258,7 @@ Para cada skill carregada, aplicar suas diretrizes ao diff.
 
 ### 7. Relatório (português)
 
-````
+````markdown
 ## Resumo
 
 | Métrica | Valor |
@@ -255,6 +301,10 @@ Para cada skill carregada, aplicar suas diretrizes ao diff.
 ### FIND-002: {título curto}
 ...
 
+## Observações
+
+{achados Medium/Low novos que não bloqueiam — em modo re-review, não alteram o veredito}
+
 ## Gaps
 
 > **Opcional** — incluir quando o depth tier ou timeout limitar a cobertura do review.
@@ -269,6 +319,10 @@ Se NENHUM finding for identificado (nenhum Critical, High, Medium ou Low):
 ## Findings
 
 Nenhum finding identificado.
+
+## Observações
+
+{observações Medium/Low que não bloqueiam — em modo re-review, não alteram o veredito; "nenhuma" se não houver}
 
 ## Residual Risks
 
@@ -299,7 +353,7 @@ Nenhum finding identificado.
 **Severity taxonomy**:
 
 | Severity | Critério | Ação |
-|----------|----------|------|
+| ---------- | ---------- | ------ |
 | `Critical` | Bug que causa data loss, security vulnerability, crash em production | MUST fix antes de merge |
 | `High` | Bug funcional, performance degradation significativa, design flaw | SHOULD fix antes de merge |
 | `Medium` | Code smell, falta de testes, naming inconsistente | SHOULD fix — pode ser follow-up |
@@ -315,7 +369,7 @@ Nenhum finding identificado.
 ### Anti-padrões de Review
 
 | Anti-padrão | Consequência | Correção |
-|---|---|---|
+| --- | --- | --- |
 | Comentário vago ("needs work", "clean this up") | Dev não entende o que mudar | Sempre especificar: o quê/porquê/como |
 | Bloquear sem justificativa | Frustração, perda de confiança | Citar source of truth para cada finding |
 | Não distinguir blocking vs non-blocking | Dev trata tudo como urgente | Usar severity formal: Critical/High = blocking |
@@ -332,6 +386,7 @@ Nenhum finding identificado.
 O code-review DEVE retornar output compatível com o task-build:
 
 **Para code-review de código** (steps 6b/6e do task-build):
+
 - ✅ Sucesso: veredito + detalhes do relatório
   - `"Aprovado"` — nenhum Critical ou High
   - `"Aprovação condicional"` — apenas Medium/Low pendentes
@@ -339,11 +394,15 @@ O code-review DEVE retornar output compatível com o task-build:
 - ❌ Erro: `"Falha ao revisar task {id}: {motivo}"`
 
 **Para code-review de plano** (step 4b do task-build):
+
 - ✅ Sucesso: veredito `[OKAY]` ou `[REJECT]` + motivos
 - ❌ Erro: `"Falha ao revisar plano: {motivo}"`
 
 **Regras de veredito**:
+
 - `Critical` ou `High` não resolvido → SEMPRE "Precisa de ajustes"
 - Apenas `Medium` e `Low` pendentes → "Aprovação condicional"
 - Nenhum finding → "Aprovado"
 - Quality check falhou → "Precisa de ajustes" (independente de findings)
+- Em modo re-review (modo=escopado), achados listados em Observações **não** alteram o veredito — permanece "Aprovado".
+- Em modo escopado, um achado Critical/High da tentativa anterior que NÃO foi corrigido → "Precisa de ajustes".

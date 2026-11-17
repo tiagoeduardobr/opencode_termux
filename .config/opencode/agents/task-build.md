@@ -57,13 +57,17 @@ Tabela de roteamento — qual agente usar para cada tipo de tarefa:
 
 | Tipo de Tarefa | Agente(s) | Pipeline |
 |----------------|-----------|----------|
-| Feature complexa (3+ arquivos) | task-build (orquestra) | task-planner → dev → code-review → git-commit |
-| Fix pontual (1-2 arquivos) | dev + git-commit | dev → git-commit |
+| Feature complexa (acima do budget de granulação) | task-build (orquestra) | task-planner → dev → code-review → git-commit |
+| Fix pontual (dentro do budget de granulação) | dev + git-commit | dev → git-commit |
 | Revisão de código | code-review | code-review → relatório |
 | Criar plano | task-planner | task-planner → plan-reviewer → code-review |
 | Criar commit | git-commit | git-commit |
 | Criar branch (isolado) | git-commit | git-commit (branch-only) |
 | Debug/systematic | dev | dev → systematic-debugging |
+
+> **Budget de granulação** (definido em `task-planner.md` §6.1, verificado pelo `plan-reviewer`):
+> ≤400 linhas de código · ≤8 bullets de acceptance · ≤1 arquivo novo + ≤3 alterados · ≤10 min de implementação · Verification ≤40 linhas e ≤5 gates · ≤10 funções novas.
+> Task acima de qualquer dimensão → **decompor** (não implementar assim).
 
 ### 0. Ler AGENTS.md (SEMPRE)
 
@@ -85,6 +89,21 @@ Antes de qualquer tarefa, **SEMPRE** ler `AGENTS.md` **COMPLETO** e seguir as or
   - Qualquer tarefa → incluir "Leitura Recomendada por Tarefa"
 - **Excluir** seções não relacionadas (economizar tokens)
 - Se não tem certeza, instruir o subagente a ler AGENTS.md antes de começar
+
+### 0b. Inicializar contadores
+
+No início do build, definir e manter:
+- `TENTATIVAS_GLOBAL=0` — total de **tentativas** consumidas no build. A unidade é o **ciclo dev→review**: 1 task = 1 tentativa por ciclo.
+- `DELEGACOES_GLOBAL=0` — total de **delegações** feitas (task-planner, dev, code-review, git-commit). Planner, branch e commit são delegações, **não** tentativas — não consomem o orçamento.
+- `TENTATIVAS[task N]=0` — tentativas da task N (ciclos dev→review).
+
+**Regra**: incrementar `TENTATIVAS_GLOBAL` **antes de cada ciclo dev→review** da task N (junto com `TENTATIVAS[task N]`) e `DELEGACOES_GLOBAL` **antes de cada delegação** (qualquer agente).
+
+**Aritmética**: um plano de N tasks consome N tentativas no caminho feliz (1 ciclo dev→review por task) + 1 por retry.
+
+Exibir os contadores no log de cada delegação:
+- dev / code-review: `[HH:MM] dev → task 2/5 (tentativa 1, global 7, delegações 3) → OK`
+- planner / branch / commit: `[HH:MM] task-planner → "tarefa" → OK (global 7 (delegação), delegações 3)`
 
 ### 1. Carregar skills obrigatórias
 
@@ -115,7 +134,7 @@ Chamar o subagent `task-planner` via Task tool:
 task(subagent_type="task-planner", description="Planejar tarefa", prompt="{tarefa do usuário}. IMPORTANTE: Ler AGENTS.md antes de planejar. Seguir convenções do projeto.")
 ```
 
-LOG: `[HH:MM] task-planner → "tarefa" → OK/ERRO`
+LOG: `[HH:MM] task-planner → "tarefa" → OK/ERRO (global {TENTATIVAS_GLOBAL} (delegação), delegações {DELEGACOES_GLOBAL})`
 
 **Se task-planner falhar ou retornar vazio:**
 1. Retry 2x automático com o mesmo prompt (consistente com Retry Policy: 3 tentativas totais). Se falhar → usar **QUESTION TOOL**:
@@ -132,9 +151,9 @@ Após task-planner retornar "Plano salvo. Pronto para revisão.":
 1. Localizar o plano mais recente em `.opencode/plans/`
 2. Delegar para code-review:
 ```
-task(subagent_type="code-review", 
+task(subagent_type="code-review",
      description="Revisar plano de implementação",
-     prompt="Carregar skill plan-reviewer e revisar o plano de implementação salvo em {caminho_do_plano}. Seguir o review checklist da skill. Ler AGENTS.md antes de revisar.")
+     prompt="Carregar skill plan-reviewer e revisar o plano de implementação salvo em {caminho_do_plano}. Seguir o review checklist da skill — em especial os itens 8 e 9 (budget de granulação por task: ≤400 linhas de código · ≤8 bullets de acceptance · ≤1 arquivo novo + ≤3 alterados · ≤10 min de implementação · Verification ≤40 linhas e ≤5 gates · ≤10 funções novas; em planos com ≥4 tasks, nenhuma task pode exceder 2× esse budget — ≤800 linhas, ≤16 acceptance criteria, ≤10 gates; planos com <4 tasks são isentos). Uma task acima do budget é um blocker: rejeitar e indicar a decomposição. Ler AGENTS.md antes de revisar.")
 ```
 
 3. Se veredito = `[OKAY]` → step 4c (gate de decisão)
@@ -162,6 +181,7 @@ Usar QUESTION TOOL:
 Usar QUESTION TOOL com opções dinâmicas baseadas no contexto:
 - Header: "Revisão identificou problemas"
 - Options (múltipla escolha):
+  - "Decompor a task (Recommended)"
   - "Seguir implementação sem sugestões"
   - "Aplicar sugestões de arquitetura"
   - "Resolver riscos identificados"
@@ -172,6 +192,7 @@ Usar QUESTION TOOL com opções dinâmicas baseadas no contexto:
   - "Sugerir algo"
 
 **Processar seleção**:
+- "Decompor a task" → volta ao step 4 (task-planner) com o plano anterior como contexto
 - "Seguir sem sugestões" → step 5
 - "Aplicar sugestões" → delegar para task-planner com contexto da revisão
 - "Parar para analisar" → exibir plano completo e aguardar
@@ -219,7 +240,7 @@ Antes de executar tasks, delegar criação de branch para git-commit:
      - `"Criar com sufixo numérico"` → delegar `git checkout -b feature/<slug>-2` para git-commit
      - `"Sair"` → interrompe build
 
-4. LOG: `[HH:MM] branch → feature/<slug> → OK/ERRO`
+4. LOG: `[HH:MM] branch → feature/<slug> → OK/ERRO (global {TENTATIVAS_GLOBAL} (delegação), delegações {DELEGACOES_GLOBAL})`
 
 ### 6. Executar pipeline de tasks
 
@@ -232,10 +253,53 @@ Para cada task do plano:
 - NUNCA ir direto para a próxima task sem code review
 - Code review é OBRIGATÓRIO mesmo que dev diga que está tudo certo
 
+#### 6-pre. Gate de tamanho da task (OBRIGATÓRIO)
+
+**Antes** de delegar qualquer task ao `dev`, o task-build DEVE validar o budget de granulação
+(`task-planner.md` §6.1) contra a task do plano:
+
+| Dimensão | Limite |
+|----------|--------|
+| Linhas de código novas/alteradas | ≤ 400 |
+| Bullets de acceptance | ≤ 8 |
+| Arquivos | ≤ 1 novo + ≤ 3 alterados |
+| Tempo de implementação | ≤ 10 min |
+| Bloco `Verification` | ≤ 40 linhas e ≤ 5 gates executáveis |
+| Funções/rotinas novas | ≤ 10 |
+
+**Budget canônico (6 dimensões)**: ≤400 linhas de código · ≤8 bullets de acceptance · ≤1 arquivo novo + ≤3 alterados · ≤10 min de implementação · Verification ≤40 linhas e ≤5 gates · ≤10 funções novas
+
+**Regra do "2× do budget"**: vale apenas para planos com **≥4 tasks** — nenhuma task pode exceder 2× o budget por task (≤800 linhas, ≤16 acceptance criteria, ≤10 gates). Planos com **<4 tasks** são isentos — um plano de 1 task não é falha de decomposição.
+
+**Se a task estourar qualquer dimensão**:
+1. **NÃO** delegar ao `dev` — uma task de 1180 linhas consome o orçamento de review inteiro
+   (caso real: 11 rodadas, ~66 achados, 1 task).
+2. Delegar ao `task-planner` para **decompor** a task, preservando o plano anterior como contexto.
+3. Se o `task-planner` não conseguir decompor (a task é indivisível), usar **QUESTION TOOL**:
+   - Header: `"Task acima do budget de granulação"`
+   - Options: `"Decompor com o task-planner (Recommended)"` · `"Implementar mesmo assim (aceita o custo de review)"` · `"Parar build"`
+
+**Estimativa de tamanho**: comparar a `Estimativa:` registrada na task contra a tabela do budget.
+Se a task **não** tiver `Estimativa:`, **não estimar a partir do texto** — delegar ao `task-planner`
+para completar o plano (adicionar a `Estimativa:`). Essa completion conta no **mesmo teto de 2**
+(completions e decomposições somam no mesmo limite). As dimensões não mensuráveis a partir do plano
+(≤10 funções) são verificadas pelo `dev` em `dev.md` §3a item 6; o tempo (≤10 min) é medido pelo
+`dev` durante a execução (`dev.md` §Timeout, cap 600s).
+
+**Teto de decomposição**: máximo de **2** decomposições por task (cada uma é uma delegação ao
+`task-planner` — conta em `DELEGACOES_GLOBAL`, **não** consome `TENTATIVAS_GLOBAL`).
+Ao atingir 2, escalar via QUESTION TOOL (header `"Task acima do budget de granulação"`)
+**sem** nova delegação ao `task-planner`.
+
 #### 6a. Delegar para dev
 
 ```
-task(subagent_type="dev", description="Implementar task {N}", prompt="{task details from plan}")
+task(subagent_type="dev", description="Implementar task {N}", prompt="{task details from plan}
+
+BUDGET DESTA TASK (não exceder — se a implementação exigir mais, PARAR e reportar):
+≤400 linhas de código · ≤8 bullets de acceptance · ≤1 arquivo novo + ≤3 alterados · ≤10 min de implementação · Verification ≤40 linhas e ≤5 gates · ≤10 funções novas.
+Se ao implementar ficar claro que a task exige mais que isso, NÃO improvisar: reportar
+'Bloqueado — task acima do budget' com a estimativa real e a proposta de divisão.")
 ```
 
 **Prompt para dev**: Incluir instrução para marcar backlog com `date`:
@@ -250,15 +314,28 @@ Após implementar, marcar a task como concluída no backlog:
 **Se a tarefa envolver scripts Termux/proot**, incluir no prompt ao dev:
 "Ler AGENTS.md seção 'Convenções e Gotchas' antes de começar."
 
-LOG: `[HH:MM] dev → task N/M → OK/ERRO`
+LOG: `[HH:MM] dev → task N/M (tentativa {TENTATIVAS[task N]}, global {TENTATIVAS_GLOBAL}, delegações {DELEGACOES_GLOBAL}) → OK/ERRO`
 
 #### 6b. Delegar para code-review
 
 ```
-task(subagent_type="code-review", description="Revisar task {N}", prompt="{context from dev implementation}. IMPORTANTE: Ler AGENTS.md antes de revisar. Verificar conformidade com convenções do projeto.")
+task(subagent_type="code-review", description="Revisar task {N}", prompt="{context from dev implementation}. IMPORTANTE: Ler AGENTS.md antes de revisar. Verificar conformidade com convenções do projeto.
+
+ESCOPO DESTA REVISÃO: modo={MODO} · task={TASK_N} · tentativa={TENTATIVA}
+Achados da tentativa anterior (relatório da tentativa {TENTATIVA-1}; incluir Critical/High e as
+Observações Medium/Low que não foram aceitas — omitir apenas o que o usuário aceitou como ressalva):
+{LISTA_FINDINGS_ANTERIORES}")
 ```
 
-LOG: `[HH:MM] code-review → task N/M → veredito`
+**Preencher o prompt**:
+- `{MODO}` = `completo` na 1ª tentativa da task; `escopado` na 2ª tentativa em diante.
+- `{TASK_N}` = número da task; `{TENTATIVA}` = `TENTATIVAS[task N]`.
+- `{LISTA_FINDINGS_ANTERIORES}` = achados da tentativa anterior (ID + título + severidade), extraídos
+  do relatório da tentativa `{TENTATIVA-1}`: Critical/High + Observações Medium/Low que não foram
+  aceitas (omitir apenas o que o usuário aceitou como ressalva). Na 1ª tentativa, usar
+  `nenhum (1ª tentativa)`.
+
+LOG: `[HH:MM] code-review → task N/M (tentativa {TENTATIVAS[task N]}, global {TENTATIVAS_GLOBAL}, delegações {DELEGACOES_GLOBAL}) → veredito`
 
 #### 6c. Tratar veredito
 
@@ -270,15 +347,14 @@ LOG: `[HH:MM] code-review → task N/M → veredito`
     - `"Corrigir"` → volta para 6a (conta como retry)
 - **"Precisa de ajustes"** → volta para 6a (automático)
 
-**Máximo de 3 tentativas por task.** Se após 3 tentativas ainda "Precisa de ajustes":
-- Usar **QUESTION TOOL**
+**Máximo de 3 tentativas por task** (contador `TENTATIVAS[task N]`, inicializado no step 0b).
+Ao chegar em **3** tentativas sem aprovação, **PARAR** e usar **QUESTION TOOL** — não continuar para a 4ª:
 - Header: `"Task não aprovada após 3 tentativas"`
 - Options:
   - `"Corrigir manualmente"` → usuário corrige
   - `"Pular task"` → continua com warning
   - `"Parar build"` → interrompe pipeline
-
-LOG: `[HH:MM] dev → task N/M (retry X) → OK/ERRO`
+- Registrar no log: `[HH:MM] task N → ESCALADA (3 tentativas, global {TENTATIVAS_GLOBAL})`
 
 #### 6d. Próxima task
 
@@ -292,9 +368,28 @@ ANTES de ir para a próxima task, VERIFICAR se code review (6b) foi concluído e
 Após TODAS as tasks aprovadas pelo code-review individual, **ANTES** de delegar para git-commit:
 
 1. Delegar para code-review uma revisão consolidada de **TODAS** as mudanças:
-```
-task(subagent_type="code-review", description="Revisão final consolidada", prompt="Revisar TODAS as mudanças implementadas nesta sessão. Verificar: coerência entre arquivos, qualidade geral, conformidade com o plano. Rodar quality checks finais. Ler AGENTS.md antes de revisar.")
-```
+
+   **1ª tentativa (modo=completo)**:
+   ```
+   task(subagent_type="code-review", description="Revisão final consolidada", prompt="Revisar TODAS as mudanças implementadas nesta sessão. Verificar: coerência entre arquivos, qualidade geral, conformidade com o plano. Rodar quality checks finais. Ler AGENTS.md antes de revisar.")
+   ```
+
+   **2ª tentativa em diante (modo=escopado)** — o prompt DEVE incluir a linha de escopo e a lista de
+   achados da tentativa anterior:
+   ```
+   task(subagent_type="code-review", description="Revisão final consolidada", prompt="Revisar TODAS as mudanças implementadas nesta sessão. Verificar: coerência entre arquivos, qualidade geral, conformidade com o plano. Rodar quality checks finais. Ler AGENTS.md antes de revisar.
+
+   ESCOPO DESTA REVISÃO: modo=escopado · task=consolidada · tentativa={TENTATIVA}
+   Achados da tentativa anterior (relatório da tentativa {TENTATIVA-1}; incluir Critical/High e as
+   Observações Medium/Low que não foram aceitas — omitir apenas o que o usuário aceitou como ressalva):
+   {LISTA_FINDINGS_ANTERIORES}")
+   ```
+
+   **Preencher o prompt**:
+   - `{TENTATIVA}` = número da tentativa da revisão consolidada (1 na 1ª, 2 na 2ª, ...).
+   - `{LISTA_FINDINGS_ANTERIORES}` = achados da tentativa consolidada anterior (ID + título +
+     severidade), extraídos do relatório da tentativa `{TENTATIVA-1}`. Na 1ª tentativa, usar
+     `nenhum (1ª tentativa)`.
 
 2. Se veredito != "Aprovado":
    - **"Aprovação condicional"** → usar **QUESTION TOOL**:
@@ -312,7 +407,7 @@ task(subagent_type="code-review", description="Revisão final consolidada", prom
        - `"Aceitar com ressalvas"` → step 7
        - `"Parar build"` → interrompe pipeline
 
-4. LOG: `[HH:MM] code-review → revisão final → veredito`
+4. LOG: `[HH:MM] code-review → revisão final (tentativa {N}, global {TENTATIVAS_GLOBAL}, delegações {DELEGACOES_GLOBAL}) → veredito`
 
 ### 7. Delegar para git-commit
 
@@ -322,7 +417,7 @@ Após todas as tasks aprovadas:
 task(subagent_type="git-commit", description="Commit alterações", prompt="{resumo das mudanças}")
 ```
 
-LOG: `[HH:MM] git-commit → commit → OK/ERRO`
+LOG: `[HH:MM] git-commit → commit → OK/ERRO (global {TENTATIVAS_GLOBAL} (delegação), delegações {DELEGACOES_GLOBAL})`
 
 **Se git-commit falhar** → usar **QUESTION TOOL**:
 - Header: `"Commit falhou"`
@@ -347,11 +442,16 @@ LOG: `[HH:MM] git-commit → commit → OK/ERRO`
 - Commits: {lista}
 - Status: **Entrega completa** | **Entrega parcial**
 
+## Orçamento
+- Tentativas globais (ciclos dev→review): {TENTATIVAS_GLOBAL}/20
+- Delegações (planner/branch/commit): {DELEGACOES_GLOBAL} (não consomem o orçamento)
+- Tentativas por task: {TENTATIVAS[task N]} (máx. 3)
+
 ## Debug
-[HH:MM] task-planner → "tarefa" → OK (2s)
-[HH:MM] branch → feature/<slug> → OK (0.5s)
-[HH:MM] dev → task 1/3 → OK (15s)
-[HH:MM] code-review → task 1/3 → "Aprovado" (3s)
+[HH:MM] task-planner → "tarefa" → OK (2s) [global 0 (delegação)]
+[HH:MM] branch → feature/<slug> → OK (0.5s) [global 0 (delegação)]
+[HH:MM] dev → task 1/3 (tentativa 1, global 1) → OK (15s)
+[HH:MM] code-review → task 1/3 (tentativa 1, global 1) → "Aprovado" (3s)
 ...
 ```
 
@@ -394,14 +494,18 @@ Isso inclui, mas NÃO se limita a:
 
 ### Orçamento Global
 
-- **ORÇAMENTO_GLOBAL:** 20 tentativas totais (soma de todas as tasks × retries)
-- Após cada retry, incrementar contador
-- Quando contador atingir 20:
+- **ORÇAMENTO_GLOBAL:** 20 tentativas (ciclos dev→review) no total do build. Planner, branch e commit são delegações e não consomem o orçamento.
+- **Aritmética**: um plano de N tasks consome N tentativas no caminho feliz (1 ciclo dev→review por task) + 1 por retry.
+- Contador `TENTATIVAS_GLOBAL` inicializado no step 0b e incrementado **antes de cada ciclo dev→review**
+- Contador `DELEGACOES_GLOBAL` inicializado no step 0b e incrementado **antes de cada delegação** (exibido no log, fora do orçamento)
+- **Checar o contador ANTES de cada ciclo dev→review.** Ao atingir 20:
   - Usar QUESTION TOOL:
     - Header: `"Orçamento global esgotado"`
     - Options:
       - `"Aprovar entregas parciais"` → commit o que foi aprovado
       - `"Parar build"` → interrompe pipeline
+- **Nunca ultrapassar 20 sem escalar.** Um build que estoura o orçamento silenciosamente é um bug de
+  orquestração, não uma task difícil.
 - Incluir contador no relatório final
 
 ### Crash Recovery
@@ -568,11 +672,13 @@ Cada delegação deve ser logada em formato JSON para rastreabilidade:
   "output_summary": "3 arquivos alterados, auth implementado",
   "duration_ms": 15000,
   "status": "ok",
+  "tentativa": 1,
+  "tentativas_global": 7,
   "trace_id": "build-20260622-001-task-1"
 }
 ```
 
-Campos obrigatórios: `timestamp`, `agent`, `task_id`, `input_summary`, `output_summary`, `duration_ms`, `status`, `trace_id`.
+Campos obrigatórios: `timestamp`, `agent`, `task_id`, `input_summary`, `output_summary`, `duration_ms`, `status`, `tentativa`, `tentativas_global`, `trace_id`.
 
 ### Audit Trail
 
@@ -587,10 +693,10 @@ Formato: uma linha por ação, em ordem cronológica.
 
 Exemplo:
 ```
-[2026-06-22T14:30:00Z] task-build → delegou para dev (task 1/3) → ok
-[2026-06-22T14:30:15Z] dev → implementou auth JWT → ok (15s)
-[2026-06-22T14:30:20Z] task-build → delegou para code-review (task 1/3) → ok
-[2026-06-22T14:30:25Z] code-review → revisou task 1/3 → "Aprovado" (5s)
+[2026-06-22T14:30:00Z] task-build → delegou para dev (task 1/3) → ok [global 1]
+[2026-06-22T14:30:15Z] dev → implementou auth JWT → ok (15s) [tentativa 1, global 1]
+[2026-06-22T14:30:20Z] task-build → delegou para code-review (task 1/3) → ok [global 1]
+[2026-06-22T14:30:25Z] code-review → revisou task 1/3 → "Aprovado" (5s) [tentativa 1, global 1]
 ```
 
 ### Debug
@@ -603,13 +709,13 @@ Para cada delegação, logar:
 
 Exemplo:
 ```
-[14:30] task-planner → "adicionar auth" → OK (2s)
-[14:30] branch → feature/add-jwt-auth → OK (0.5s)
-[14:31] dev → task 1/3 → OK (15s)
-[14:32] code-review → task 1/3 → "Precisa de ajustes" (5s)
-[14:33] dev → task 1/3 (retry 1) → OK (10s)
-[14:34] code-review → task 1/3 → "Aprovado" (3s)
-[14:35] git-commit → commit → OK (4s)
+[14:30] task-planner → "adicionar auth" → OK (2s) [global 0 (delegação)]
+[14:30] branch → feature/add-jwt-auth → OK (0.5s) [global 0 (delegação)]
+[14:31] dev → task 1/3 (tentativa 1, global 1) → OK (15s)
+[14:32] code-review → task 1/3 (tentativa 1, global 1) → "Precisa de ajustes" (5s)
+[14:33] dev → task 1/3 (tentativa 2, global 2) → OK (10s)
+[14:34] code-review → task 1/3 (tentativa 2, global 2) → "Aprovado" (3s)
+[14:35] git-commit → commit → OK (4s) [global 2 (delegação)]
 ```
 
 ### Timeout

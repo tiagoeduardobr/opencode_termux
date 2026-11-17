@@ -143,13 +143,16 @@ Quality checks são auto-detectados pelo `code-review` e `dev`:
 | Planejar tarefa antes de implementar | `task-planner` | Gerar plano adaptativo com escopo, dependências e riscos |
 | Implementar código | `dev` | Executar tasks do plano com qualidade e conformidade |
 | Orquestrar entrega completa | `task-build` | Pipeline completo: planejar → implementar → revisar → commitar |
-| Mudanças simples (1-3 arquivos) | `dev` | Edits, fixes, refactors pontuais |
-| Mudanças complexas (3+ arquivos) | `task-build` ou `task-planner` → `dev` → `code-review` | Planejar → implementar → revisar |
+| Mudanças simples (dentro do budget de granulação) | `dev` | Edits, fixes, refactors pontuais |
+| Mudanças complexas (acima do budget de granulação) | `task-build` ou `task-planner` → `dev` → `code-review` | Planejar → implementar → revisar |
 | Criar commit | `git-commit` | Sempre após mudanças aprovadas (inclui branch e cleanup) |
 | Revisão de PR/code | `code-review` | Após implementação, antes de merge |
 | Criar skill ou agent | `customize-opencode` | Seguir template do opencode |
 | Tarefa com plano escrito | `executing-plans` | Re-executar planos com checkpoints |
 
+> **Critério de roteamento**: a complexidade é medida pelo **budget de granulação**
+> (6 dimensões — ver `docs/MULTI_AGENT_ORCHESTRATION.md` §6.0), **não** pela contagem de arquivos.
+>
 > **Permissões**: agentes inferiores (`dev`, `code-review`, `task-planner`, `git-commit`)
 > são isolados — cada um nega todos os outros subagentes. Apenas `task-build` pode chamá-los.
 

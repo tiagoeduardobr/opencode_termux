@@ -171,10 +171,25 @@ O agente `dev` marcará como `- [x]` + timestamp ao completar. O agente `code-re
 
 #### 6.1 Decomposição de Tarefas
 
-**Heurística de granulação**: Cada task deve ser:
-- Completável em uma sessão focada (máx. 10 min de implementação)
-- Não deve modificar mais que ~5 arquivos relacionados
-- Ter pelo menos 1 critério de aceitação verificável
+**Heurística de granulação (budget por task)**: Cada task deve caber **dentro de todos** estes limites:
+
+| Dimensão | Limite |
+|----------|--------|
+| Linhas de código novas/alteradas | ≤ 400 |
+| Bullets de acceptance | ≤ 8 |
+| Arquivos | ≤ 1 novo + ≤ 3 alterados |
+| Tempo de implementação | ≤ 10 min |
+| Bloco `Verification` | ≤ 40 linhas e ≤ 5 gates executáveis |
+| Funções/rotinas novas | ≤ 10 |
+
+**Regra**: se **qualquer** dimensão estourar, a task está grande demais → **decompor é obrigatório**, não opcional.
+
+**O que é um gate**: uma asserção executável dentro do bloco `Run`, identificada por marcador canônico
+`- **Gate N:**` (ou `OK [N]` na saída). Contar os marcadores `- **Gate N:**` do bloco `Run`.
+
+**Por que linhas e não arquivos**: uma task pode mexer em **1 arquivo** e ainda assim ser gigante (ex.: um launcher de 1180 linhas). Contagem de arquivos não captura tamanho — o budget de linhas é o que protege.
+
+**Como decompor**: aplicar a técnica de decomposição abaixo (unidades de mudança → agrupamento por relação → sequenciamento por dependência). Cada task resultante precisa caber no budget.
 
 **Técnica de decomposição**:
 1. Identificar as **unidades de mudança** (arquivo por arquivo quando possível)
@@ -185,16 +200,22 @@ O agente `dev` marcará como `- [x]` + timestamp ao completar. O agente `code-re
 **Anti-pattern**: NÃO agrupar mudanças em arquivos não relacionados na mesma task.
 Exemplo errado: "Atualizar schema DO banco + adicionar tooltip no front-end" são 2 tasks, não 1.
 
-**Tarefa simples** (1-2 arquivos):
+**Tarefa simples** (≤100 linhas estimadas):
 ```markdown
 # Plano: {tarefa}
 ## Objetivo
 ## Tasks
-- [ ] {task} — Acceptance: {critério} — Verify: {como confirmar}
+- [ ] {task}
+  - Acceptance: {critério Given/When/Then}
+  - Files: {arquivos}
+  - Estimativa: ~{N} linhas · {N} bullets · {N} gates · ~{N} min
+  - Verification:
+    - Run: {comando}
+    - Expected: {resultado}
 ## Verificação
 ```
 
-**Tarefa média** (3-5 arquivos):
+**Tarefa média** (101-400 linhas):
 ```markdown
 # Plano: {tarefa}
 ## Objetivo
@@ -204,10 +225,12 @@ Exemplo errado: "Atualizar schema DO banco + adicionar tooltip no front-end" sã
 ## Assumptions
 ## Tasks
 - [ ] {task}
-  - Acceptance: {critério}
-  - Verify: {como confirmar}
+  - Acceptance: {critério Given/When/Then}
   - Files: {arquivos}
-  - Complexidade: {baixa/média/alta}
+  - Estimativa: ~{N} linhas · {N} bullets · {N} gates · ~{N} min
+  - Verification:
+    - Run: {comando}
+    - Expected: {resultado}
 ## Riscos
 
 Framework de 3 dimensões para cada risco:
@@ -229,7 +252,7 @@ Framework de 3 dimensões para cada risco:
 ## Verificação Final
 ```
 
-**Tarefa complexa** (6+ arquivos):
+**Tarefa complexa** (>400 linhas):
 ```markdown
 # Plano: {tarefa}
 ## Objetivo
@@ -258,10 +281,12 @@ Mapear dependências ANTES de gerar a ordem de implementação:
 - Sequência linear das tasks (respeitando dependências)
 ## Tasks
 - [ ] {task}
-  - Acceptance: {critério}
-  - Verify: {como confirmar}
+  - Acceptance: {critério Given/When/Then}
   - Files: {arquivos}
-  - Complexidade: {baixa/média/alta}
+  - Estimativa: ~{N} linhas · {N} bullets · {N} gates · ~{N} min
+  - Verification:
+    - Run: {comando}
+    - Expected: {resultado}
 ## Riscos
 
 Framework de 3 dimensões para cada risco:
@@ -294,15 +319,20 @@ Classificar a tarefa ANTES de escolher o formato do plano:
 
 | Critério | Baixa (1) | Média (2) | Alta (3) |
 |----------|-----------|-----------|----------|
-| Arquivos afetados | 1-2 | 3-5 | 6+ |
+| Linhas de código estimadas | ≤100 | 101-400 | >400 |
+| Arquivos afetados (budget) | ≤4 | 5-6 | 7+ |
 | Dependências cruzadas | Nenhuma | 1-2 interfaces | 3+ interfaces |
 | Risco de regressão | Baixo | Médio | Alto |
 | Necessidade de migração | Não | Parcial | Completa |
 
-**Pontuação**: Somar pontos de todos os critérios.
+**Pontuação**: Somar pontos de todos os critérios (escala de 5 a 15 pontos).
 - **4-5**: Tarefa simples → Formato simples
 - **6-8**: Tarefa média → Formato médio
-- **9-12**: Tarefa complexa → Formato complexo
+- **9-15**: Tarefa complexa → Formato complexo
+
+> **Nota**: a faixa "Alta" de **Linhas de código estimadas** (>400) é alcançável — é o que
+> dispara a decomposição. Já a faixa "Alta" de **Arquivos afetados** (7+) é rara, porque o
+> budget por task é de ≤1 arquivo novo + ≤3 alterados (≤4 arquivos).
 
 **Regra**: Em caso de dúvida entre médio e complexo, usar o formato complexo (mais documentação é melhor que menos).
 
@@ -337,7 +367,7 @@ Planos com >6 tasks DEVEM ter checkpoints para habilitar progresso incremental e
 
 #### 6c. Auto-avaliação do Plano
 
-ANTES de salvar, o task-planner DEVE auto-avaliar o plano contra 3 critérios:
+ANTES de salvar, o task-planner DEVE auto-avaliar o plano contra 4 critérios:
 
 **Critério 1 — Completude**:
 Cada requirement da tarefa tem pelo menos 1 task correspondente no plano?
@@ -351,8 +381,14 @@ Cada task tem acceptance criteria e verificação?
 Tasks independentes estão marcadas para paralelo? Dependentes em sequência?
 → Se incorreto: reordenar ou marcar dependências
 
+**Critério 4 — Granularidade**:
+Cada task cabe dentro do budget de granulação do step 6.1 (≤400 linhas de código · ≤8 bullets de acceptance · ≤1 arquivo novo + ≤3 alterados · ≤10 min de implementação · Verification ≤40 linhas e ≤5 gates · ≤10 funções novas)?
+→ Se não: decompor a task antes de salvar o plano.
+
+**Regra do "2× do budget"**: vale apenas para planos com **≥4 tasks** — nenhuma task pode exceder 2× o budget por task (≤800 linhas, ≤16 acceptance criteria, ≤10 gates). Planos com **<4 tasks** são isentos — um plano de 1 task não é falha de decomposição.
+
 **Se algum critério falhar**: Refinar o plano ANTES de salvar.
-**Limite**: Máximo 2 iterações de auto-avaliação (evitar loop infinito).
+**Limite**: Máximo 3 iterações (o 4º critério pode exigir uma decomposição).
 
 **Motivação**: Evaluator-optimizer loop garante qualidade antes da revisão externa pelo plan-reviewer. (Anthropic 2024: "generate → evaluate → refine")
 
@@ -430,8 +466,8 @@ Proibições absolutas:
 
 | Anti-padrão | Consequência | Correção |
 |---|---|---|
-| Over-decomposition | Tasks microscópicas (1 linha) → Perda de contexto, overhead | Usar heurística de granulação (step 6.1) |
-| Under-decomposition | Tasks gigantes (>10 arquivos) → Impossível review | Decompor em units de mudança por arquivo |
+| Over-decomposition | Tasks microscópicas (1 linha) → Estouram o custo de contexto, overhead por task | Usar heurística de granulação (step 6.1) |
+| Under-decomposition | Task acima do budget de granulação (ex.: >400 linhas, >8 acceptance) → 11+ rodadas de review, custo desproporcional | Decompor por unidades de mudança (step 6.1) |
 | Phantom dependencies | Dependências imaginárias → Ordem desnecessariamente restritiva | Verificar no codebase se dependência é real |
 | Missing dependencies | Dependências reais não mapeadas → Tasks em ordem errada | Usar matriz de dependências (step 6.1) |
 | Vague acceptance | Critérios como "funciona bem" → Impossível verificar | Usar formato Given/When/Then (step 3a) |

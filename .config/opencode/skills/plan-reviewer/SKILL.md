@@ -11,39 +11,46 @@ metadata:
 Verify that an SDD task plan is executable, references valid files, and is safe
 to hand to implementation.
 
-## Shared Conventions
+## Canonical Task Format
 
-- `~/.config/opencode/skills/_shared/openspec-convention.md`
-- `~/.config/opencode/skills/_shared/persistence-contract.md`
-- `~/.config/opencode/skills/_shared/thoth-mem-convention.md`
+O formato canônico do artefato de task (usado por `task-planner` e verificado por este skill) é:
+
+- [ ] {task}
+  - Acceptance: {critério Given/When/Then}
+  - Files: {arquivos}
+  - Estimativa: ~{N} linhas · {N} bullets · {N} gates · ~{N} min
+  - Verification:
+    - Run: {comando}
+    - Expected: {resultado}
+
+Um **gate** é uma asserção executável dentro do bloco `Run`, identificada por marcador canônico
+`- **Gate N:**` (ou `OK [N]` na saída).
 
 ## Purpose
 
-Review the tasks artifact for true execution blockers. Retrieve it according to
-the persistence mode: read `openspec/changes/{change-name}/tasks.md` for
-openspec/hybrid modes, use thoth-mem 3-layer recall for thoth-mem/hybrid modes,
-or read from inline context for none mode.
+Review the task plan for true execution blockers. The `task-build` invokes this
+skill with a **local plan path** under `.opencode/plans/` (see `task-build.md`
+step 4b) — read that file and review the tasks it contains.
 
-The artifact governance validator is not part of this review. Plan-reviewer is
-only the pre-execution approval gate for the task plan; it does not run the
-validator, enforce its findings, or manage the future pre-`sdd-apply` handoff.
+Plan-reviewer is only the pre-execution approval gate for the task plan; it does
+not run quality checks, implement anything, or manage the handoff to `dev`.
 
 Focus on whether the plan can be executed as written, not whether you would have
 designed it differently.
 
 ## Inputs
 
-- `change-name`
-- `pipeline-type` (`accelerated` or `full`)
-- `persistence-mode` (`thoth-mem`, `openspec`, `hybrid`, or `none`)
-- Tasks artifact (retrieved per persistence mode: filesystem for openspec/hybrid,
-  thoth-mem for thoth-mem/hybrid, inline for none)
-- **Full pipeline**: related spec and design artifacts when needed for dependency checks
-- **Accelerated pipeline**: proposal artifact when needed for dependency checks
+- **Plan path** — local path to the plan file under `.opencode/plans/`
+  (e.g. `.opencode/plans/20261117_1430_minha-tarefa.md`), passed by the
+  `task-build` in the review prompt (step 4b)
+- **Plan content** — the tasks read from that file, in the canonical task format
+  described above
+- **Related artifacts** — specs, ADRs and backlog files under `docs/`, read only
+  when needed for dependency or acceptance checks
 
 ## Task State Awareness
 
-Recognize these checklist states in `tasks.md`:
+Recognize these checklist states in the plan file:
 
 - `- [ ]` pending
 - `- [~]` in progress
@@ -66,6 +73,8 @@ Check only what affects executability:
    - `Expected:`
 6. Dependency order is valid.
 7. The sequence is workable without hidden prerequisite steps.
+8. Each **pending** task fits within the granularity budget: ≤400 linhas de código · ≤8 bullets de acceptance · ≤1 arquivo novo + ≤3 alterados · ≤10 min de implementação · Verification ≤40 linhas e ≤5 gates · ≤10 funções novas. A task that exceeds any dimension must be decomposed.
+9. In a plan with 4 or more tasks, no single task may exceed 2× the per-task budget (≤800 lines, ≤16 acceptance criteria, ≤10 gates). Plans with fewer than 4 tasks are exempt — a single-task plan is not a decomposition failure.
 
 ## Decision Rules
 
@@ -73,6 +82,8 @@ Check only what affects executability:
 - Use `[REJECT]` only for true blockers.
 - A rejection may list at most 3 issues.
 - Do not reject for style preferences or optional improvements.
+- Use `[REJECT]` when a task exceeds the granularity budget (item 8) or when one task dominates the plan (item 9). This is an execution blocker: an oversized task cannot be reviewed or implemented within the per-task budget.
+- Ao rejeitar por budget, listar as tasks com maior excesso primeiro (maior razão excesso/limite), até 3.
 
 ## Output Format
 
@@ -105,8 +116,10 @@ For each rejected issue, include:
 - No design questioning.
 - No expanding the scope of review beyond blockers.
 - Do not return more than 3 rejection issues.
+- Approving a plan whose tasks exceed the granularity budget. "Executable" is not the same as "reviewable" — a 1000-line task is executable but will consume the entire review budget.
 
 ## Review Standard
 
 Approve when a competent implementer can execute the plan without guessing about
-critical paths, missing files, or missing verification instructions.
+critical paths, missing files, or missing verification instructions **and** each
+task is small enough to be implemented and reviewed within the per-task budget.

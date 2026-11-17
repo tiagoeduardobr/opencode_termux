@@ -326,6 +326,7 @@ Para anti-padrões detalhados, veja `docs/MULTI_AGENT_ORCHESTRATION.md` (seção
 - Melhorias nos agentes (19–21/08/2026): task-planner (`68e2b11`)
 - Melhorias nos agentes (19–21/08/2026): code-review (`825294a`)
 - Melhorias nos agentes (19–21/08/2026): git-commit (`5a1bf2b`)
+- Lote de consistência dos prompts (17/11/2026): budget de granulação multi-dimensional (6 dimensões) como critério de roteamento e gate 6-pre no `task-build`, re-review escopado por tentativa, contadores operacionais de tentativas/delegações, failure modes (posse, ordem de efeitos, modo do arquivo, comportamento real da CLI) no `dev`
 
 Para uma lista completa de melhorias, novidades e decisões recentes, consulte `docs/MULTI_AGENT_ORCHESTRATION.md`.
 
