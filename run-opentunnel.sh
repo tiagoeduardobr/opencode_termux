@@ -75,6 +75,34 @@ V2_LOG_FILE="$V2_LOG_DIR/opencode.log"
 # o valor EFETIVO de `env.RENDER_API_KEY` DELE (FIND-004 da 9a revisao).
 SERVICE_JSON_FILE="$HOME/.config/opencode/service.json"
 
+# ---------------------------------------------------------------------------
+# Guarda de integridade do config global (FIND-016)
+# ---------------------------------------------------------------------------
+#
+# O config global (`~/.config/opencode/opencode.jsonc`) e VERSIONADO no repo e
+# guarda a RENDER_API_KEY como PLACEHOLDER (`{env:RENDER_API_KEY}`). Um
+# REESCRITOR externo pode gravar ali o valor RESOLVIDO em texto claro — e um
+# `git add -A` passaria a versionar o segredo (a chave NUNCA foi commitada:
+# `git log --all -S` vazio).
+#
+# MEDIDO (facts 8.7): as 5 chamadas do launcher (`service set password`,
+# `service set env`, `service set remote true`, `service start`,
+# `pair --remote --yes`) NAO reescrevem o config global — o hash ficou
+# INALTERADO em todas (probe com HOME isolado, `~/.config/opencode` como
+# symlink e OPENCODE_CONFIG absoluto). O culpado medido foi a sessao do V1
+# (run=034b6fc9): `edit` + `formatting file=/root/.config/opencode/opencode.jsonc`
+# em 2026-11-16T19:27:37.584Z (= mtime 16/11/2026 16:27:37 local).
+#
+# A protecao e FAIL-CLOSED e independe do culpado: o launcher registra o hash
+# e uma copia byte-exata do conteudo ORIGINAL antes da secao critica e, no fim
+# (e no cleanup), verifica se o config global passou a conter a chave em
+# claro — nesse caso o conteudo ORIGINAL e restaurado e o launcher ABORTA
+# (exit != 0). A chave NUNCA e impressa (nem no log, nem no stdout).
+GLOBAL_CONFIG_FILE="$HOME/.config/opencode/opencode.jsonc"
+GLOBAL_CONFIG_BACKUP=""
+GLOBAL_CONFIG_HASH_BEFORE=""
+GLOBAL_CONFIG_MODE=""
+
 # Handoffs de nomes FIXOS (dentro do proot, /tmp == $PREFIX/tmp do Termux).
 HANDOFF_URL="/tmp/opencode_tunnel_url.txt"
 HANDOFF_PAIR="/tmp/opencode_tunnel_pair.txt"
@@ -148,6 +176,297 @@ log_error() { _log ERROR "$@" >&2; }
 # quando o formato original o tinha).
 write_secret() {  # $1=arquivo  $2=conteudo
     printf '%s' "$2" > "$1.tmp"; chmod 600 "$1.tmp"; mv -f "$1.tmp" "$1"
+}
+
+# ---------------------------------------------------------------------------
+# Guarda de integridade do config global (FIND-016) — helpers
+# ---------------------------------------------------------------------------
+
+# Estado do config global: "<hash>|<cleartext yes|no|error>".
+#
+# A deteccao de chave em claro e ESTRUTURAL (nao compara com o valor
+# conhecido): qualquer valor LITERAL de RENDER_API_KEY conta como vazamento —
+# assim a guarda pega ate uma chave ROTACIONADA, e o launcher nao precisa ter
+# o segredo em memoria para decidir. O valor NUNCA e impresso.
+#
+# Formas NAO-literal (OBS-N02) — placeholder `{env:...}`, referencia `${VAR}`,
+# referencia `$VAR` e string vazia — NAO sao segredo em claro: o estado e
+# "no" (limpo) e o launcher NAO aborta por causa delas.
+#
+# Falha de I/O (OBS-N07): o estado e "error" (FAIL-CLOSED) — nunca
+# "ABSENT|no", que trataria um erro de leitura como "config ausente e limpo".
+global_config_state() {
+    python3 - "$GLOBAL_CONFIG_FILE" <<'PY'
+import hashlib
+import re
+import sys
+
+path = sys.argv[1]
+try:
+    with open(path, "rb") as handle:
+        raw = handle.read()
+except OSError:
+    # FAIL-CLOSED (OBS-N07): erro de leitura NAO e "config ausente e limpo".
+    print("ERROR|error")
+    raise SystemExit
+
+
+def is_literal_secret(value):
+    """True SO para um SEGREDO LITERAL (chave em texto claro)."""
+    if value == "":
+        return False
+    if re.fullmatch(r"\{env:[^}]*\}", value):
+        return False
+    if re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", value):
+        return False
+    if re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", value):
+        return False
+    return True
+
+
+text = raw.decode("utf-8", errors="replace")
+pattern = re.compile(r'"RENDER_API_KEY"\s*:\s*"((?:[^"\\]|\\.)*)"')
+clear = "no"
+for match in pattern.finditer(text):
+    if is_literal_secret(match.group(1)):
+        clear = "yes"
+        break
+print(f"{hashlib.sha256(raw).hexdigest()}|{clear}")
+PY
+}
+
+# Path REAL do config global (OBS-06).
+#
+# Se o arquivo for um symlink, um `os.replace`/`mv -f` no path LITERAL
+# substituiria o LINK por um arquivo regular (o `rename()` nao atravessa o
+# symlink). A resolucao usa o `python3` (pre-condicao do launcher) e cai no
+# path literal quando a resolucao falha — nunca aborta o launcher.
+global_config_real_path() {
+    local resolved
+    resolved="$(python3 - "$GLOBAL_CONFIG_FILE" <<'PY'
+import os
+import sys
+
+print(os.path.realpath(sys.argv[1]))
+PY
+)" || resolved=""
+    [ -n "$resolved" ] || resolved="$GLOBAL_CONFIG_FILE"
+    printf '%s' "$resolved"
+}
+
+# Reescreve SO a linha afetada: todo valor LITERAL de RENDER_API_KEY volta a
+# ser o placeholder `{env:RENDER_API_KEY}`. O resto do arquivo (comentarios
+# JSONC, ordem das chaves, formatacao, quebras de linha) e preservado byte a
+# byte. Usado como FALLBACK quando nao ha copia original limpa (o arquivo ja
+# estava contaminado quando o launcher comecou).
+#
+# Formas NAO-literal (OBS-N02) — `{env:...}`, `${VAR}`, `$VAR` e string vazia
+# — NAO sao segredo em claro: ficam INTACTAS (o saneamento nao as toca).
+#
+# RETORNO (OBS-N07): o numero de SUBSTITUICOES EFETIVAS (nao de matches) —
+# um valor que ja era o placeholder (ou uma referencia a variavel) NAO conta.
+sanitize_global_config() {
+    python3 - "$GLOBAL_CONFIG_FILE" <<'PY'
+import os
+import re
+import sys
+
+# OBS-06: resolve o symlink ANTES de escrever. Um `os.replace` no path
+# LITERAL substituiria o LINK por um arquivo regular (o `rename()` nao
+# atravessa o symlink) — o alvo real e preservado.
+path = os.path.realpath(sys.argv[1])
+try:
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    mode = os.stat(path).st_mode & 0o7777
+except OSError:
+    print(0)
+    raise SystemExit
+
+
+def is_literal_secret(value):
+    """True SO para um SEGREDO LITERAL (chave em texto claro)."""
+    if value == "":
+        return False
+    if re.fullmatch(r"\{env:[^}]*\}", value):
+        return False
+    if re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", value):
+        return False
+    if re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", value):
+        return False
+    return True
+
+
+text = raw.decode("utf-8", errors="surrogateescape")
+pattern = re.compile(r'("RENDER_API_KEY"\s*:\s*")((?:[^"\\]|\\.)*)(")')
+substitutions = [0]
+
+
+def replace(match):
+    # SO um valor LITERAL e saneado (OBS-N02): placeholders e referencias a
+    # variaveis de ambiente NAO sao segredo em claro.
+    if not is_literal_secret(match.group(2)):
+        return match.group(0)
+    substitutions[0] += 1
+    return match.group(1) + "{env:RENDER_API_KEY}" + match.group(3)
+
+
+new, _matches = pattern.subn(replace, text)
+# SUBSTITUICOES EFETIVAS (OBS-N07): `subn` conta MATCHES, nao trocas — um
+# valor que ja era o placeholder (ou uma referencia a variavel) contaria como
+# match sem alterar o arquivo.
+fixed = substitutions[0]
+if not fixed:
+    print(0)
+    raise SystemExit
+
+# ESCRITA ATOMICA: o `.tmp` nasce ao lado do alvo (mesmo filesystem) e o
+# `os.replace` publica o conteudo — o modo original e preservado.
+tmp = path + ".sanitize.tmp"
+with open(tmp, "w", encoding="utf-8", errors="surrogateescape", newline="") as handle:
+    handle.write(new)
+os.chmod(tmp, mode)
+os.replace(tmp, path)
+print(fixed)
+PY
+}
+
+# Snapshot do config global: hash + copia byte-exata do conteudo ORIGINAL
+# (fora do repo, 600). Se o arquivo JA estiver contaminado no inicio, a linha
+# afetada e saneada ANTES do snapshot (a copia original tem de ser limpa).
+snapshot_global_config() {
+    GLOBAL_CONFIG_HASH_BEFORE=""
+    GLOBAL_CONFIG_BACKUP=""
+    GLOBAL_CONFIG_MODE=""
+    # O config global versionado e OBRIGATORIO (OBS-03): sem ele o launcher
+    # nao pode garantir a integridade do arquivo versionado. Ausente => ABORT
+    # (fail-closed), nunca "nada a guardar" (o `return 0` antigo deixava o
+    # launcher prosseguir para a secao critica e terminar sempre com exit 1).
+    if [ ! -f "$GLOBAL_CONFIG_FILE" ]; then
+        log_error "config global versionado ($GLOBAL_CONFIG_FILE) NAO existe — ABORTANDO (o config global versionado e obrigatorio para o launcher; a chave nao e impressa)."
+        return 1
+    fi
+
+    local state clear fixed
+    state="$(global_config_state || true)"
+    clear="${state##*|}"
+    # FAIL-CLOSED (OBS-N07): a leitura do config global falhou (existe mas
+    # NAO e legivel) — o launcher nao pode garantir a integridade de um
+    # arquivo que nao consegue ler.
+    if [ "$clear" = "error" ]; then
+        log_error "config global ($GLOBAL_CONFIG_FILE) NAO pode ser lido — ABORTANDO (a guarda de integridade e fail-closed; a chave nao e impressa)."
+        return 1
+    fi
+    if [ "$clear" = "yes" ]; then
+        fixed="$(sanitize_global_config || true)"
+        # Normaliza o retorno do saneamento: uma saida nao numerica (erro do
+        # python) conta como 0 — nunca como "substituicao efetivada".
+        case "${fixed:-}" in
+            ''|*[!0-9]*) fixed=0 ;;
+        esac
+        # O saneamento PRECISA ter surtido efeito: sem esta checagem, um
+        # snapshot CONTAMINADO seria tirado e restaurado no fim (devolvendo
+        # o segredo ao arquivo versionado).
+        if [ "${fixed:-0}" -le 0 ] || [ "$(global_config_state | cut -d'|' -f2)" = "yes" ]; then
+            log_error "config global ($GLOBAL_CONFIG_FILE) JA estava com a RENDER_API_KEY em texto claro e o saneamento FALHOU — ABORTANDO (a chave nao e impressa)."
+            return 1
+        fi
+        log_warn "config global ($GLOBAL_CONFIG_FILE) estava contaminado e foi RESTAURADO ao placeholder do estado commitado (${fixed} substituicao(oes)); a chave nao e impressa. Revise o git diff deste arquivo."
+    fi
+
+    GLOBAL_CONFIG_HASH_BEFORE="$(global_config_state | cut -d'|' -f1)"
+    GLOBAL_CONFIG_MODE="$(stat -c '%a' "$GLOBAL_CONFIG_FILE" 2>/dev/null || true)"
+    GLOBAL_CONFIG_BACKUP="$SECRET_DIR/global-config.backup"
+    if ! cp "$GLOBAL_CONFIG_FILE" "$GLOBAL_CONFIG_BACKUP.tmp" 2>/dev/null; then
+        GLOBAL_CONFIG_BACKUP=""
+        log_warn "nao foi possivel copiar o config global para $SECRET_DIR — a restauracao byte-exata ficara indisponivel (o saneamento por linha continua disponivel)."
+        return 0
+    fi
+    chmod 600 "$GLOBAL_CONFIG_BACKUP.tmp" 2>/dev/null || true
+    # OBS-N03: o `mv` nao pode abortar o launcher sob `set -e` sem
+    # diagnostico — a falha vira um warn e a guarda segue pelo saneamento por
+    # linha (fallback), sem copia byte-exata.
+    if ! mv -f "$GLOBAL_CONFIG_BACKUP.tmp" "$GLOBAL_CONFIG_BACKUP" 2>/dev/null; then
+        rm -f "$GLOBAL_CONFIG_BACKUP.tmp" 2>/dev/null || true
+        GLOBAL_CONFIG_BACKUP=""
+        log_warn "nao foi possivel publicar a copia do config global em $SECRET_DIR/global-config.backup — a restauracao byte-exata ficara indisponivel (o saneamento por linha continua disponivel)."
+        return 0
+    fi
+    log_info "Guarda de integridade: config global registrado (hash $GLOBAL_CONFIG_HASH_BEFORE; copia original em $GLOBAL_CONFIG_BACKUP, 600)."
+}
+
+# Restaura o config global ao conteudo ORIGINAL (byte a byte). Fallback: sem
+# copia original, reescreve SO a linha afetada.
+restore_global_config() {
+    # OBS-06: grava no caminho REAL resolvido — um `mv -f` no path literal
+    # substituiria um symlink por um arquivo regular.
+    local target
+    target="$(global_config_real_path)"
+    if [ -n "$GLOBAL_CONFIG_BACKUP" ] && [ -f "$GLOBAL_CONFIG_BACKUP" ]; then
+        if cp "$GLOBAL_CONFIG_BACKUP" "$target.tmp" 2>/dev/null; then
+            if [ -n "$GLOBAL_CONFIG_MODE" ]; then
+                chmod "$GLOBAL_CONFIG_MODE" "$target.tmp" 2>/dev/null || true
+            fi
+            if mv -f "$target.tmp" "$target" 2>/dev/null; then
+                # VERIFICACAO POS-RESTAURACAO: o conteudo restaurado tem de
+                # estar LIMPO — um snapshot contaminado nao pode ser aceito.
+                [ "$(global_config_state | cut -d'|' -f2)" = "no" ] || return 1
+                return 0
+            fi
+        fi
+        rm -f "$target.tmp" 2>/dev/null || true
+    fi
+    # FALLBACK: sem copia original, saneia SO a linha afetada.
+    local fixed
+    fixed="$(sanitize_global_config || true)"
+    case "${fixed:-}" in
+        ''|*[!0-9]*) fixed=0 ;;
+    esac
+    if [ "${fixed:-0}" -gt 0 ]; then
+        # MESMA REGRA do caminho com copia: o resultado tem de estar LIMPO.
+        [ "$(global_config_state | cut -d'|' -f2)" = "no" ] || return 1
+        return 0
+    fi
+    return 1
+}
+
+# Verificacao EXPLICITA (fail-closed): o config global versionado NAO pode
+# terminar a execucao com a chave em claro. Se terminar, o conteudo ORIGINAL
+# e restaurado e o launcher ABORTA (exit != 0). A chave NUNCA e impressa.
+verify_global_config_integrity() {
+    local phase="$1" state hash clear
+    state="$(global_config_state || true)"
+    hash="${state%%|*}"
+    clear="${state##*|}"
+
+    # FAIL-CLOSED (OBS-N07): a leitura falhou — o launcher nao pode AFIRMAR
+    # que o config global esta integro (o estado "error" nunca e "limpo").
+    if [ "$clear" = "error" ]; then
+        log_error "config global ($GLOBAL_CONFIG_FILE) NAO pode ser lido apos $phase — ABORTANDO (a guarda de integridade e fail-closed; a chave nao e impressa)."
+        return 1
+    fi
+
+    if [ "$clear" = "yes" ]; then
+        log_error "config global ($GLOBAL_CONFIG_FILE) contem a RENDER_API_KEY em TEXTO CLARO apos $phase — restaurando o conteudo original (a chave nao e impressa)."
+        if restore_global_config; then
+            # OBS-07: o hash pode estar VAZIO (o snapshot abortou antes de
+            # computa-lo e o cleanup restaurou via fallback) — o parentese
+            # com hash vazio e omitido.
+            if [ -n "$GLOBAL_CONFIG_HASH_BEFORE" ]; then
+                log_error "config global restaurado (hash original $GLOBAL_CONFIG_HASH_BEFORE). ABORTANDO: o config global versionado nunca pode ficar com a chave em claro."
+            else
+                log_error "config global restaurado. ABORTANDO: o config global versionado nunca pode ficar com a chave em claro."
+            fi
+        else
+            log_error "config global NAO pode ser restaurado automaticamente — ABORTANDO (a chave nao e impressa)."
+        fi
+        return 1
+    fi
+
+    if [ -n "$GLOBAL_CONFIG_HASH_BEFORE" ] && [ "$hash" != "$GLOBAL_CONFIG_HASH_BEFORE" ]; then
+        log_warn "config global alterado durante a execucao ($GLOBAL_CONFIG_HASH_BEFORE -> $hash) SEM chave em claro — conteudo preservado (nao e do launcher)."
+    fi
+    return 0
 }
 
 # Topic do ntfy do canal OpenTunnel: ALEATORIO por device (persistido fora do repo, 600) — reutilizado entre execucoes para idempotencia (FIND-005).
@@ -794,6 +1113,37 @@ PY
 # aborta SEM tocar no servico do 1º, e o `service stop` do 1º nunca alcanca
 # o daemon de outro launcher.
 cleanup() {
+    # GUARDA DE INTEGRIDADE (FIND-016): se o config global foi contaminado
+    # durante o encerramento, o conteudo original e restaurado (fail-closed).
+    # O codigo de saida do launcher e preservado, salvo quando era 0.
+    local exit_code=$?
+    if ! verify_global_config_integrity "o cleanup"; then
+        if [ "$exit_code" -eq 0 ]; then
+            exit_code=1
+        fi
+    fi
+    # HIGIENE (FIND-016) — PRIMEIRO passo do cleanup (OBS-02): a copia do
+    # config global (usada so para a restauracao byte-exata) e os `.tmp` das
+    # escritas ATOMICAS do config global sao removidos ANTES de qualquer
+    # outro `rm -f`. O `.tmp` do config global vive DENTRO do repo (via
+    # symlink) e nao pode sobrar para um `git add -A`.
+    #
+    # A ordem importa: sob `set -e`, um `rm -f` desprotegido posterior abortaria
+    # o `trap cleanup` ANTES deste bloco e os `.tmp` do config global
+    # sobrariam (e o `exit "$exit_code"` nunca seria alcancado).
+    #
+    # OBS-N03: sob `set -e`, um `rm -f` que falha abortaria o `cleanup` SEM
+    # diagnostico e ANTES do `exit "$exit_code"` (o codigo de saida seria
+    # perdido). As remocoes sao protegidas: a falha vira um warn e o cleanup
+    # SEMPRE chega ao `exit "$exit_code"`.
+    local global_config_target
+    global_config_target="$(global_config_real_path 2>/dev/null || true)"
+    [ -n "$global_config_target" ] || global_config_target="$GLOBAL_CONFIG_FILE"
+    if [ -n "$GLOBAL_CONFIG_BACKUP" ]; then
+        rm -f "$GLOBAL_CONFIG_BACKUP" "$GLOBAL_CONFIG_BACKUP.tmp" 2>/dev/null || log_warn "nao foi possivel remover a copia do config global ($GLOBAL_CONFIG_BACKUP) — remova manualmente se necessario."
+    fi
+    rm -f "$GLOBAL_CONFIG_FILE.tmp" "$GLOBAL_CONFIG_FILE.sanitize.tmp" \
+        "$global_config_target.tmp" "$global_config_target.sanitize.tmp" 2>/dev/null || log_warn "nao foi possivel remover os .tmp do config global em $GLOBAL_CONFIG_FILE — remova manualmente se necessario."
     # O `sleep` do laco e um filho deste launcher: ele so pode ser morto se
     # AINDA for o nosso `sleep` (um PID reciclado nao pode ser morto).
     if [ -n "$SLEEP_PID" ] && kill -0 "$SLEEP_PID" 2>/dev/null; then
@@ -809,11 +1159,15 @@ cleanup() {
     # `service-config.json`) NAO sao removidos: eles precisam sobreviver ao
     # cleanup (a senha e a route sao recuperaveis; o topic e a config sao
     # reaproveitados na execucao seguinte).
+    #
+    # OBS-02: as remocoes sao PROTEGIDAS (`|| log_warn`) — sob `set -e`, um
+    # `rm -f` que falha abortaria o `trap cleanup` e o `exit "$exit_code"`
+    # (o codigo de saida do launcher) seria perdido.
     rm -f "$PAIR_OUTPUT_FILE" "$PAIR_OUTPUT_FILE.tmp" "$SERVICE_START_FILE" "$SERVICE_START_FILE.tmp" \
         "$NTFY_TOPIC_FILE.tmp" \
         "$SECRET_PASSWORD_FILE.tmp" \
         "$ROUTE_FILE.tmp" \
-        "$SERVICE_CONFIG_FILE.tmp"
+        "$SERVICE_CONFIG_FILE.tmp" 2>/dev/null || log_warn "nao foi possivel remover os arquivos brutos/.tmp do launcher — remova manualmente se necessario."
     # POSSE PELO PID ATUAL (FIND-001): o `service stop` encerra o daemon que
     # esta no ar agora. O `DAEMON_PID_BEFORE` ja foi morto pelos `service set`,
     # entao ele nunca e o alvo. O PID novo pode nao ter sido identificado logo
@@ -847,16 +1201,27 @@ cleanup() {
         fi
         # HIGIENE (OBS-006): a escrita que falhou acima pode ter deixado o
         # `.tmp` da route orfao (o `mv -f` e a ultima etapa) — remove.
-        rm -f "$ROUTE_FILE.tmp"
+        # OBS-02: protegido (`|| log_warn`) — a falha nao pode abortar o
+        # `trap cleanup` sob `set -e` (o `exit "$exit_code"` seria perdido).
+        rm -f "$ROUTE_FILE.tmp" 2>/dev/null || log_warn "nao foi possivel remover o .tmp da route ($ROUTE_FILE.tmp) — remova manualmente se necessario."
     fi
     # POSSE DO service.json (FIND-001): o cleanup so remove o arquivo quando o
     # launcher o escreveu/assumiu. Um `service.json` de OUTRO dono (servico
     # iniciado fora do launcher) e PRESERVADO — o launcher nao tocou no servico.
+    #
+    # OBS-02: o `rm -f` e PROTEGIDO (`|| log_warn`) — sob `set -e`, uma falha
+    # abortaria o `trap cleanup` e o `exit "$exit_code"` (o codigo de saida do
+    # launcher) seria perdido. O warn deixa explicito o residuo: o
+    # `service.json` guarda a senha do servidor em TEXTO CLARO dentro da arvore
+    # do repo (symlink ~/.config/opencode).
     if [ "$SERVICE_JSON_OWNED" = "true" ]; then
-        rm -f "$SERVICE_JSON_FILE"
+        rm -f "$SERVICE_JSON_FILE" 2>/dev/null || log_warn "nao foi possivel remover o service.json ($SERVICE_JSON_FILE) — ele contem a senha do servidor em TEXTO CLARO dentro do repo; remova manualmente."
     else
         log_info "service.json nao e do launcher — preservado (o launcher nao tocou no servico.)"
     fi
+    # O codigo de saida e preservado (o `exit` explicito mantem o status do
+    # launcher; a guarda de integridade pode apenas PROMOVE-lo para != 0).
+    exit "$exit_code"
 }
 
 # Encerramento adiado: um SIGTERM/SIGINT durante a secao critica (config ->
@@ -928,6 +1293,22 @@ trap cleanup EXIT
 log_info "Launcher do canal OpenTunnel (service mode) — binario: $OPENCODE_BIN ($(command -v "$OPENCODE_BIN"))"
 log_info "OPENCODE_CONFIG (absoluto): $OPENCODE_CONFIG"
 log_info "Log do launcher (600): $LAUNCHER_LOG_FILE"
+
+# ---------------------------------------------------------------------------
+# 0b) Guarda de integridade do config global (FIND-016)
+# ---------------------------------------------------------------------------
+#
+# O config global versionado NAO pode ficar com a RENDER_API_KEY em texto
+# claro. O hash e uma copia byte-exata do conteudo original sao registrados
+# ANTES da secao critica; no fim (e no cleanup) o launcher verifica, restaura
+# e aborta se a chave em claro tiver sido introduzida.
+#
+# O snapshot ABORTA o launcher quando o saneamento nao surtiu efeito
+# (FIND-NEW-001): sem essa checagem, um snapshot CONTAMINADO seria tirado e
+# restaurado no fim (devolvendo o segredo ao arquivo versionado).
+if ! snapshot_global_config; then
+    exit 1
+fi
 
 # ---------------------------------------------------------------------------
 # 1) OPENCODE_CONFIG — path absoluto, exportado para o daemon herdar
@@ -1223,6 +1604,14 @@ log_info "Log do V2: linhas de argv saneadas: ${REDACTED_AFTER:-0} (apos a secao
 NTFY_TOPIC="$(resolve_ntfy_topic)"
 notify_ntfy "$NTFY_TOPIC" "$PUBLIC_URL"
 log_info "Notificacao ntfy enviada para o topic ALEATORIO '$NTFY_TOPIC' (persistido em $NTFY_TOPIC_FILE, 600) — somente URL publica, sem senha e sem pairing link; o topic fixo do .env NAO e usado neste canal (FIND-005)."
+
+# GUARDA DE INTEGRIDADE (FIND-016): o config global versionado nao pode
+# terminar a execucao com a chave em claro. Se a chave em claro tiver sido
+# introduzida durante a secao critica, o conteudo original e restaurado e o
+# launcher ABORTA (exit != 0) — a chave nunca e impressa.
+if ! verify_global_config_integrity "a secao critica"; then
+    exit 1
+fi
 
 # Secao critica concluida: se ha um pedido de encerramento pendente, sai agora.
 if [ "$SHUTDOWN_REQUESTED" = "true" ]; then
