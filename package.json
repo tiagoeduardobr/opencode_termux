@@ -4,7 +4,8 @@
   "private": true,
   "description": "Linter de markdown para a documentação do opencode_termux",
   "scripts": {
-    "lint:docs": "markdownlint-cli2 \"**/*.md\""
+    "lint:docs": "markdownlint-cli2 \"**/*.md\"",
+    "test:secrets": "bash scripts/secret-scan.test.sh"
   },
   "devDependencies": {
     "markdownlint-cli2": "^0.23.3"

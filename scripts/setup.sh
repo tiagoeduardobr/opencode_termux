@@ -81,8 +81,61 @@ else
     echo "    opencode_tailscale_stop     # parar servico"
     echo ""
 fi
+echo ""
+
+# ── 5. Pre-commit hook (barreira de segredos) ──────────────────────────────
+# Instala .git/hooks/pre-commit: wrapper fino que chama scripts/secret-scan.sh
+# e bloqueia o commit quando encontra uma API key em texto claro.
+# Idempotente: o hook e reescrito do zero a cada execucao.
+# Fail-closed: sem o scanner o hook NAO e instalado (barreira inativa) e o
+# hook instalado ABORTA o commit quando o scanner some — nunca segue em silêncio.
+# O hook só e instalado no repositorio DESTE projeto: se o repo estiver
+# aninhado dentro de outro repositorio git (sem .git proprio), o
+# `git rev-parse` subiria a arvore e instalaria o hook no repo PAI.
+if [ ! -x "$SCRIPT_DIR/scripts/secret-scan.sh" ]; then
+    echo "[ERROR] scripts/secret-scan.sh ausente ou nao executavel — hook NAO instalado (barreira inativa)"
+else
+    REPO_TOP="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || true)"
+    if [ -n "$REPO_TOP" ] && [ "$(cd "$REPO_TOP" && pwd -P)" = "$(cd "$SCRIPT_DIR" && pwd -P)" ]; then
+        HOOK_DIR="$(git -C "$SCRIPT_DIR" rev-parse --git-path hooks)"
+        case "$HOOK_DIR" in
+            /*) ;;
+            *) HOOK_DIR="$SCRIPT_DIR/$HOOK_DIR" ;;
+        esac
+        mkdir -p "$HOOK_DIR"
+        cat > "$HOOK_DIR/pre-commit" <<'HOOK_EOF'
+#!/data/data/com.termux/files/usr/bin/bash
+# pre-commit — barreira de segredos em texto claro.
+# Wrapper fino: delega a varredura para scripts/secret-scan.sh e propaga o
+# exit code (0 = nada encontrado, 1 = segredo encontrado, 2 = erro de uso OU
+# falha fail-closed ao verificar os blobs staged).
+# Instalado por scripts/setup.sh (etapa 5). Nao versionado (fica em .git/).
+# Fail-closed: sem o scanner (ou sem raiz do repo) o commit e ABORTADO —
+# a barreira nunca some em silencio.
+set -uo pipefail
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
+    printf '[ERROR] pre-commit: nao foi possivel resolver a raiz do repo — ABORTANDO (fail-closed)\n' >&2
+    exit 1
+}
+SCANNER="$ROOT/scripts/secret-scan.sh"
+
+if [ ! -x "$SCANNER" ]; then
+    printf '[ERROR] pre-commit: scanner nao encontrado ou nao executavel: %s — ABORTANDO (a barreira e fail-closed)\n' "$SCANNER" >&2
+    exit 1
+fi
+
+exec "$SCANNER" --staged
+HOOK_EOF
+        chmod +x "$HOOK_DIR/pre-commit"
+        echo "[OK] Pre-commit hook (secret-scan) instalado em $HOOK_DIR/pre-commit"
+    else
+        echo "[WARN] Nao e um repositorio git (ou esta aninhado em outro) — pre-commit hook nao instalado"
+    fi
+fi
 
 echo ""
+
 echo "========================================"
 echo " Setup concluido!"
 echo "========================================"
