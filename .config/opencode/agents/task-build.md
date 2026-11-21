@@ -96,6 +96,7 @@ No início do build, definir e manter:
 - `TENTATIVAS_GLOBAL=0` — total de **tentativas** consumidas no build. A unidade é o **ciclo dev→review**: 1 task = 1 tentativa por ciclo.
 - `DELEGACOES_GLOBAL=0` — total de **delegações** feitas (task-planner, dev, code-review, git-commit). Planner, branch e commit são delegações, **não** tentativas — não consomem o orçamento.
 - `TENTATIVAS[task N]=0` — tentativas da task N (ciclos dev→review).
+- `TENTATIVAS_CONSOLIDADA=0` — tentativas da revisão final consolidada (step 6e).
 
 **Regra**: incrementar `TENTATIVAS_GLOBAL` **antes de cada ciclo dev→review** da task N (junto com `TENTATIVAS[task N]`) e `DELEGACOES_GLOBAL` **antes de cada delegação** (qualquer agente).
 
@@ -283,7 +284,7 @@ Para cada task do plano:
 Se a task **não** tiver `Estimativa:`, **não estimar a partir do texto** — delegar ao `task-planner`
 para completar o plano (adicionar a `Estimativa:`). Essa completion conta no **mesmo teto de 2**
 (completions e decomposições somam no mesmo limite). As dimensões não mensuráveis a partir do plano
-(≤10 funções) são verificadas pelo `dev` em `dev.md` §3a item 6; o tempo (≤10 min) é medido pelo
+(≤10 funções) são verificadas pelo `dev` em `dev.md` §3a item 7; o tempo (≤10 min) é medido pelo
 `dev` durante a execução (`dev.md` §Timeout, cap 600s).
 
 **Teto de decomposição**: máximo de **2** decomposições por task (cada uma é uma delegação ao
@@ -379,16 +380,16 @@ Após TODAS as tasks aprovadas pelo code-review individual, **ANTES** de delegar
    ```
    task(subagent_type="code-review", description="Revisão final consolidada", prompt="Revisar TODAS as mudanças implementadas nesta sessão. Verificar: coerência entre arquivos, qualidade geral, conformidade com o plano. Rodar quality checks finais. Ler AGENTS.md antes de revisar.
 
-   ESCOPO DESTA REVISÃO: modo=escopado · task=consolidada · tentativa={TENTATIVA}
-   Achados da tentativa anterior (relatório da tentativa {TENTATIVA-1}; incluir Critical/High e as
+   ESCOPO DESTA REVISÃO: modo=escopado · task=consolidada · tentativa={TENTATIVAS_CONSOLIDADA}
+   Achados da tentativa anterior (relatório da tentativa {TENTATIVAS_CONSOLIDADA-1}; incluir Critical/High e as
    Observações Medium/Low que não foram aceitas — omitir apenas o que o usuário aceitou como ressalva):
    {LISTA_FINDINGS_ANTERIORES}")
    ```
 
    **Preencher o prompt**:
-   - `{TENTATIVA}` = número da tentativa da revisão consolidada (1 na 1ª, 2 na 2ª, ...).
+   - `{TENTATIVAS_CONSOLIDADA}` = número da tentativa da revisão consolidada (1 na 1ª, 2 na 2ª, ...).
    - `{LISTA_FINDINGS_ANTERIORES}` = achados da tentativa consolidada anterior (ID + título +
-     severidade), extraídos do relatório da tentativa `{TENTATIVA-1}`. Na 1ª tentativa, usar
+     severidade), extraídos do relatório da tentativa `{TENTATIVAS_CONSOLIDADA-1}`. Na 1ª tentativa, usar
      `nenhum (1ª tentativa)`.
 
 2. Se veredito != "Aprovado":
@@ -407,7 +408,7 @@ Após TODAS as tasks aprovadas pelo code-review individual, **ANTES** de delegar
        - `"Aceitar com ressalvas"` → step 7
        - `"Parar build"` → interrompe pipeline
 
-4. LOG: `[HH:MM] code-review → revisão final (tentativa {N}, global {TENTATIVAS_GLOBAL}, delegações {DELEGACOES_GLOBAL}) → veredito`
+4. LOG: `[HH:MM] code-review → revisão final (tentativa {TENTATIVAS_CONSOLIDADA}, global {TENTATIVAS_GLOBAL}, delegações {DELEGACOES_GLOBAL}) → veredito`
 
 ### 7. Delegar para git-commit
 

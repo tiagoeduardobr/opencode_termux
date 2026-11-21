@@ -1018,6 +1018,144 @@ else
     printf '      saida: %s\n' "$OUT_UNKNOWN"
 fi
 
+# ── Helpers para os testes de falha do Git (FIND-001) ───────────────────────
+# Shim de `git`: falha apenas no subcomando selecionado pelo modo e delega
+# todos os demais comandos ao Git real. O scanner precisa tratar QUALQUER
+# falha de enumeracao como estado desconhecido e abortar com exit 2.
+GIT_FAIL_SHIM="$WORK/shim-git-fail"
+GIT_FAIL_REAL="$(command -v git 2>/dev/null)"
+if [ -n "$GIT_FAIL_REAL" ]; then
+    mkdir -p "$GIT_FAIL_SHIM"
+    printf '%s\n' \
+        '#!/usr/bin/env bash' \
+        'case "${GIT_FAIL_MODE:-}" in' \
+        '  name-only)' \
+        '    for arg in "$@"; do' \
+        '      if [ "$arg" = "--name-only" ]; then exit 128; fi' \
+        '    done' \
+        '    ;;' \
+        '  numstat)' \
+        '    for arg in "$@"; do' \
+        '      if [ "$arg" = "--numstat" ]; then exit 128; fi' \
+        '    done' \
+        '    ;;' \
+        '  stage)' \
+        '    for arg in "$@"; do' \
+        '      if [ "$arg" = "--stage" ]; then exit 128; fi' \
+        '    done' \
+        '    ;;' \
+        'esac' \
+        'exec "${REAL_GIT:?}" "$@"' > "$GIT_FAIL_SHIM/git"
+    chmod +x "$GIT_FAIL_SHIM/git"
+fi
+
+expect_git_failure_rc2() {
+    local name="$1" mode="$2" repo="$3" out rc
+    out="$(cd "$repo" && PATH="$GIT_FAIL_SHIM:$PATH" REAL_GIT="$GIT_FAIL_REAL" GIT_FAIL_MODE="$mode" bash "$SCAN" --staged 2>&1)"
+    rc=$?
+    if [ "$rc" -eq 2 ] && [[ "$out" == *"ABORTANDO"* ]] && [[ "$out" != *"$FAKE_RND"* ]]; then
+        ok "$name"
+    else
+        ko "$name (exit esperado 2, obtido $rc)"
+        printf '      saida: %s\n' "$out"
+    fi
+}
+
+# ── 35. FIND-001: falha ao enumerar staged → exit 2 (fail-closed) ──────────
+# 35.1 `git diff --cached --name-only` falha: a lista de staged fica
+# desconhecida. O scanner NÃO pode tratar a lista vazia como "nada staged".
+if [ -n "$GIT_FAIL_REAL" ] && git init -q "$WORK/repo-fail-name-only" >/dev/null 2>&1; then
+    FAIL_NAME_REPO="$WORK/repo-fail-name-only"
+    printf '%s\n' "$FAKE_RND" > "$FAIL_NAME_REPO/creds.txt"
+    git -C "$FAIL_NAME_REPO" add creds.txt >/dev/null 2>&1
+    expect_git_failure_rc2 "falha ao listar arquivos staged aborta com exit 2" \
+        "name-only" "$FAIL_NAME_REPO"
+else
+    printf 'SKIP: falha de git diff --name-only (git indisponivel)\n'
+fi
+
+# 35.2 `git diff --cached --numstat` falha: a classificacao binario/texto
+# fica desconhecida. O scanner precisa abortar, nunca assumir que todos os
+# arquivos sao texto.
+if [ -n "$GIT_FAIL_REAL" ] && git init -q "$WORK/repo-fail-numstat" >/dev/null 2>&1; then
+    FAIL_NUMSTAT_REPO="$WORK/repo-fail-numstat"
+    printf '%s\n' "$FAKE_RND" > "$FAIL_NUMSTAT_REPO/creds.txt"
+    git -C "$FAIL_NUMSTAT_REPO" add creds.txt >/dev/null 2>&1
+    expect_git_failure_rc2 "falha ao obter numstat staged aborta com exit 2" \
+        "numstat" "$FAIL_NUMSTAT_REPO"
+else
+    printf 'SKIP: falha de git diff --numstat (git indisponivel)\n'
+fi
+
+# 35.3 `git ls-files --stage` falha: este comando e usado quando um path
+# staged contem quebra de linha. O scanner precisa abortar em vez de usar
+# um SHA vazio e seguir para a varredura.
+if [ -n "$GIT_FAIL_REAL" ] && git init -q "$WORK/repo-fail-stage" >/dev/null 2>&1; then
+    FAIL_STAGE_REPO="$WORK/repo-fail-stage"
+    FAIL_STAGE_NAME=$'arquivo\nquebra.txt'
+    printf '%s\n' "conteudo limpo" > "$FAIL_STAGE_REPO/$FAIL_STAGE_NAME"
+    git -C "$FAIL_STAGE_REPO" add -- "$FAIL_STAGE_NAME" >/dev/null 2>&1
+    expect_git_failure_rc2 "falha ao obter ls-files --stage aborta com exit 2" \
+        "stage" "$FAIL_STAGE_REPO"
+else
+    printf 'SKIP: falha de git ls-files --stage (git indisponivel)\n'
+fi
+
+# ── 36. FIND-004: releitura pos-saneamento com estado error aborta ────────
+# O launcher e exercitado com um shim de `python3` que devolve, em ordem:
+# `hash|yes` (pre-check), `1` (saneamento) e `ERROR|error` (releitura).
+# A releitura com estado "error" precisa abortar ANTES de qualquer chamada
+# ao binario do servico (a secao critica).
+LAUNCHER="$SCRIPT_DIR/../run-opentunnel.sh"
+LAUNCH_HOME="$WORK/home-opentunnel"
+LAUNCH_PY_SHIM="$WORK/shim-python-opentunnel"
+LAUNCH_PY_COUNT="$WORK/python-opentunnel-count"
+LAUNCH_FAKE_BIN_DIR="$WORK/fake-opencode-bin"
+LAUNCH_MARKER="$WORK/opentunnel-critical-called"
+if [ -f "$LAUNCHER" ] && [ -n "$GIT_FAIL_REAL" ]; then
+    mkdir -p "$LAUNCH_HOME/.config/opencode" "$LAUNCH_PY_SHIM" "$LAUNCH_FAKE_BIN_DIR"
+    # A chave e montada em fragmentos para o proprio arquivo de teste nao
+    # conter uma atribuicao detectavel pelo scanner.
+    printf '{"%s%s":"%s"}\n' 'RENDER' '_API_KEY' 'literal' \
+        > "$LAUNCH_HOME/.config/opencode/opencode.jsonc"
+    printf '%s\n' \
+        '#!/usr/bin/env bash' \
+        'count=0' \
+        'if [ -f "${PY_COUNT_FILE:?}" ]; then count=$(<"${PY_COUNT_FILE}"); fi' \
+        'count=$((count + 1))' \
+        'printf "%s" "$count" > "${PY_COUNT_FILE:?}"' \
+        'case "$count" in' \
+        '  1) printf "%s\\n" "hash|yes" ;;' \
+        '  2) printf "%s\\n" "1" ;;' \
+        '  *) printf "%s\\n" "ERROR|error" ;;' \
+        'esac' > "$LAUNCH_PY_SHIM/python3"
+    chmod +x "$LAUNCH_PY_SHIM/python3"
+    printf '%s\n' \
+        '#!/usr/bin/env bash' \
+        'printf "%s\\n" "called" >> "${OPENCODE_MARKER:?}"' \
+        'exit 1' > "$LAUNCH_FAKE_BIN_DIR/fake-opencode"
+    chmod +x "$LAUNCH_FAKE_BIN_DIR/fake-opencode"
+    OUT_LAUNCH="$(env \
+        HOME="$LAUNCH_HOME" \
+        PATH="$LAUNCH_PY_SHIM:$LAUNCH_FAKE_BIN_DIR:$PATH" \
+        PY_COUNT_FILE="$LAUNCH_PY_COUNT" \
+        OPENCODE_MARKER="$LAUNCH_MARKER" \
+        OPENCODE_BIN="fake-opencode" \
+        OPENCODE_CONFIG="$SCRIPT_DIR/../opencode.json" \
+        OPENCODE_TUNNEL_SECRET_DIR="$WORK/opentunnel-secret" \
+        OPENCODE_DB="$WORK/opentunnel.db" \
+        bash "$LAUNCHER" 2>&1)"
+    RC_LAUNCH=$?
+    if [ "$RC_LAUNCH" -ne 0 ] && [ ! -e "$LAUNCH_MARKER" ] && [[ "$OUT_LAUNCH" == *"ABORTANDO"* ]]; then
+        ok "estado error na releitura pos-saneamento aborta antes da secao critica"
+    else
+        ko "estado error na releitura pos-saneamento aborta antes da secao critica (exit obtido $RC_LAUNCH)"
+        printf '      saida: %s\n' "$OUT_LAUNCH"
+    fi
+else
+    printf 'SKIP: releitura pos-saneamento com estado error (launcher ou git indisponivel)\n'
+fi
+
 # ── Resumo ──────────────────────────────────────────────────────────────────
 printf 'Total: %d | PASS: %d | FAIL: %d\n' \
     "$(( PASS_COUNT + FAIL_COUNT ))" "$PASS_COUNT" "$FAIL_COUNT"

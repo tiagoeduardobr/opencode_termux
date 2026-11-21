@@ -507,9 +507,17 @@ scan_staged() {
     local hdr sz off=0 gl bo idx binary
 
     # (1) lista de arquivos staged (1 processo)
+    # O exit code precisa ser verificado: uma falha do Git deixa a lista
+    # vazia, mas lista vazia nao significa "nada staged". Estado desconhecido
+    # = fail-closed (exit 2).
+    local list_file="$TMP_WORK/staged.txt"
+    if ! git -C "$repo_root" diff --cached --name-only --diff-filter=ACMR --no-renames -z > "$list_file" 2>/dev/null; then
+        printf '[ERROR] secret-scan: falha ao listar os arquivos staged — ABORTANDO (fail-closed)\n' >&2
+        return 2
+    fi
     while IFS= read -r -d '' f; do
         files+=("$f")
-    done < <(git -C "$repo_root" diff --cached --name-only --diff-filter=ACMR --no-renames -z 2>/dev/null)
+    done < "$list_file"
 
     n=${#files[@]}
     [ "$n" -eq 0 ] && return 0
@@ -519,6 +527,11 @@ scan_staged() {
     # name-only e faz um blob renomeado ser reportado como adição — assim a
     # classificação binário/texto continua correta para arquivos renomeados.
     local -A bin_set=()
+    local numstat_file="$TMP_WORK/numstat.txt"
+    if ! git -C "$repo_root" diff --cached --numstat --diff-filter=ACMR --no-renames -z > "$numstat_file" 2>/dev/null; then
+        printf '[ERROR] secret-scan: falha ao obter o numstat dos arquivos staged — ABORTANDO (fail-closed)\n' >&2
+        return 2
+    fi
     while IFS= read -r -d '' rec; do
         [ -z "$rec" ] && continue
         added="${rec%%$'\t'*}"
@@ -526,7 +539,7 @@ scan_staged() {
         deleted="${rest%%$'\t'*}"
         path="${rest#*$'\t'}"
         [ "$added" = "-" ] && bin_set["$path"]=1
-    done < <(git -C "$repo_root" diff --cached --numstat --diff-filter=ACMR --no-renames -z 2>/dev/null)
+    done < "$numstat_file"
 
     # (3) specs dos blobs staged + metadados (sha/tamanho)
     local specs=() has_nl=0
@@ -542,13 +555,18 @@ scan_staged() {
         # o SHA do blob staged (mesma informação, sem ambiguidade).
         local -A sha_of=()
         local mode
+        local stage_file="$TMP_WORK/stage.txt"
+        if ! git -C "$repo_root" ls-files --stage -z > "$stage_file" 2>/dev/null; then
+            printf '[ERROR] secret-scan: falha ao obter os metadados staged — ABORTANDO (fail-closed)\n' >&2
+            return 2
+        fi
         while IFS= read -r -d '' rec; do
             [ -z "$rec" ] && continue
             mode="${rec%%$'\t'*}"
             path="${rec#*$'\t'}"
             mode="${mode#* }"
             sha_of["$path"]="${mode%% *}"
-        done < <(git -C "$repo_root" ls-files --stage -z 2>/dev/null)
+        done < "$stage_file"
         specs=()
         for f in "${files[@]}"; do
             specs+=("${sha_of[$f]:-}")

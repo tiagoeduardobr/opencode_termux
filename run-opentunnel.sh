@@ -367,7 +367,9 @@ snapshot_global_config() {
         # O saneamento PRECISA ter surtido efeito: sem esta checagem, um
         # snapshot CONTAMINADO seria tirado e restaurado no fim (devolvendo
         # o segredo ao arquivo versionado).
-        if [ "${fixed:-0}" -le 0 ] || [ "$(global_config_state | cut -d'|' -f2)" = "yes" ]; then
+        local post_state
+        post_state="$(global_config_state | cut -d'|' -f2)"
+        if [ "${fixed:-0}" -le 0 ] || [ "$post_state" = "yes" ] || [ "$post_state" = "error" ]; then
             log_error "config global ($GLOBAL_CONFIG_FILE) JA estava com a RENDER_API_KEY em texto claro e o saneamento FALHOU — ABORTANDO (a chave nao e impressa)."
             return 1
         fi
