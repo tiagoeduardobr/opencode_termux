@@ -450,10 +450,12 @@ is_binary() {
 # ── Modo staged ─────────────────────────────────────────────────────────────
 # O hook roda em TODO commit: o custo da varredura precisa ser baixo.
 # A implementação anterior abria ~5 processos por arquivo (git show + wc +
-# tr + wc + grep) — com 212 arquivos staged são ~1000 processos (~50 s no
-# proot/Android), o que empurra o time a usar --no-verify.
+# tr + wc + grep), o que empurrava o time a usar --no-verify.
 #
-# A varredura staged usa agora um pipeline de POUCOS processos:
+# A varredura staged usa agora um pipeline de POUCOS processos, com custo
+# independente do número de arquivos. Medição atual no repo (214 arquivos
+# tracked): 8 processos e ~5 s no proot/Android.
+#
 #   1. git diff --cached --name-only  → arquivos staged             (1 processo)
 #   2. git diff --cached --numstat    → quais blobs são binários   (1 processo)
 #   3. git cat-file --batch-check     → sha/tamanho de cada blob   (1 processo)

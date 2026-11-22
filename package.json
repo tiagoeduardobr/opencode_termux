@@ -8,6 +8,11 @@
     "test:secrets": "bash scripts/secret-scan.test.sh"
   },
   "devDependencies": {
-    "markdownlint-cli2": "^0.23.3"
+    "markdownlint-cli2": "^0.24.2"
+  },
+  "overrides": {
+    "micromark-extension-math": {
+      "katex": "^0.18.2"
+    }
   }
 }

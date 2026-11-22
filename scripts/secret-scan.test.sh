@@ -1156,6 +1156,63 @@ else
     printf 'SKIP: releitura pos-saneamento com estado error (launcher ou git indisponivel)\n'
 fi
 
+# ── 37. FIND-004: releitura pos-saneamento vazia aborta sem erro cru ───────
+# A releitura pode falhar sem produzir NENHUMA saida. O launcher deve
+# normalizar esse estado para "error", abortar com a mensagem padronizada e
+# nao deixar uma mensagem de shell crua (por exemplo, "command not found").
+LAUNCH_EMPTY_HOME="$WORK/home-opentunnel-empty"
+LAUNCH_EMPTY_PY_SHIM="$WORK/shim-python-opentunnel-empty"
+LAUNCH_EMPTY_PY_COUNT="$WORK/python-opentunnel-empty-count"
+LAUNCH_EMPTY_FAKE_BIN_DIR="$WORK/fake-opencode-bin-empty"
+LAUNCH_EMPTY_MARKER="$WORK/opentunnel-empty-critical-called"
+if [ -f "$LAUNCHER" ] && [ -n "$GIT_FAIL_REAL" ]; then
+    mkdir -p "$LAUNCH_EMPTY_HOME/.config/opencode" \
+        "$LAUNCH_EMPTY_PY_SHIM" "$LAUNCH_EMPTY_FAKE_BIN_DIR"
+    printf '{"%s%s":"%s"}\n' 'RENDER' '_API_KEY' 'literal' \
+        > "$LAUNCH_EMPTY_HOME/.config/opencode/opencode.jsonc"
+    printf '%s\n' \
+        '#!/usr/bin/env bash' \
+        'count=0' \
+        'if [ -f "${PY_COUNT_FILE:?}" ]; then count=$(<"${PY_COUNT_FILE}"); fi' \
+        'count=$((count + 1))' \
+        'printf "%s" "$count" > "${PY_COUNT_FILE:?}"' \
+        'case "$count" in' \
+        '  1) printf "%s\\n" "hash|yes" ;;' \
+        '  2) printf "%s\\n" "1" ;;' \
+        '  3) exit 1 ;;' \
+        '  *) printf "%s\\n" "ERROR|error" ;;' \
+        'esac' > "$LAUNCH_EMPTY_PY_SHIM/python3"
+    chmod +x "$LAUNCH_EMPTY_PY_SHIM/python3"
+    printf '%s\n' \
+        '#!/usr/bin/env bash' \
+        'printf "%s\\n" "called" >> "${OPENCODE_MARKER:?}"' \
+        'exit 1' > "$LAUNCH_EMPTY_FAKE_BIN_DIR/fake-opencode"
+    chmod +x "$LAUNCH_EMPTY_FAKE_BIN_DIR/fake-opencode"
+    OUT_LAUNCH_EMPTY="$(env \
+        HOME="$LAUNCH_EMPTY_HOME" \
+        PATH="$LAUNCH_EMPTY_PY_SHIM:$LAUNCH_EMPTY_FAKE_BIN_DIR:$PATH" \
+        PY_COUNT_FILE="$LAUNCH_EMPTY_PY_COUNT" \
+        OPENCODE_MARKER="$LAUNCH_EMPTY_MARKER" \
+        OPENCODE_BIN="fake-opencode" \
+        OPENCODE_CONFIG="$SCRIPT_DIR/../opencode.json" \
+        OPENCODE_TUNNEL_SECRET_DIR="$WORK/opentunnel-secret-empty" \
+        OPENCODE_DB="$WORK/opentunnel-empty.db" \
+        bash "$LAUNCHER" 2>&1)"
+    RC_LAUNCH_EMPTY=$?
+    if [ "$RC_LAUNCH_EMPTY" -ne 0 ] \
+        && [ ! -e "$LAUNCH_EMPTY_MARKER" ] \
+        && [[ "$OUT_LAUNCH_EMPTY" == *"ABORTANDO"* ]] \
+        && [[ "$OUT_LAUNCH_EMPTY" != *"command not found"* ]] \
+        && [[ "$OUT_LAUNCH_EMPTY" != *"No such file"* ]]; then
+        ok "releitura pos-saneamento vazia aborta sem erro de shell cru"
+    else
+        ko "releitura pos-saneamento vazia aborta sem erro de shell cru (exit obtido $RC_LAUNCH_EMPTY)"
+        printf '      saida: %s\n' "$OUT_LAUNCH_EMPTY"
+    fi
+else
+    printf 'SKIP: releitura pos-saneamento vazia (launcher ou git indisponivel)\n'
+fi
+
 # ── Resumo ──────────────────────────────────────────────────────────────────
 printf 'Total: %d | PASS: %d | FAIL: %d\n' \
     "$(( PASS_COUNT + FAIL_COUNT ))" "$PASS_COUNT" "$FAIL_COUNT"
