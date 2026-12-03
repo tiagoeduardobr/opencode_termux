@@ -9,14 +9,11 @@
 
 | Plano | Status | Commit de referência |
 |-------|--------|----------------------|
-| `20261022_1023_migracao-opencode-2.0.md` | Aprovado na revisão (review OKAY) — execução não iniciada | _pendente_ |
+| `20261128_0947_adaptar-scripts-v2-remover-canais-legados.md` | Em execução (T01–T10 concluídas) | _pendente_ |
+| `20261022_1023_migracao-opencode-2.0.md` | Histórico de planejamento da migração V2 — redaction em andamento (T13/T13B do plano ativo) | _pendente_ |
 
 ## Arquivados
 
-| Plano | Status | Commit de referência |
-|-------|--------|----------------------|
-| `20261005_1338_resolver-dividas-agentes-docs.md` | Arquivado (concluído) | `3f84b90` |
-
-> **Nota**: planos arquivados anteriormente foram removidos do working tree
-> para limpeza; o histórico permanece preservado no git. Consulte
-> `git log -- .opencode/plans/`.
+Nenhum plano arquivado permanece no working tree — planos concluídos
+anteriormente foram removidos para limpeza; o histórico permanece
+preservado no git. Consulte `git log -- .opencode/plans/`.

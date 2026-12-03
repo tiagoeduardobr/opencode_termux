@@ -10,46 +10,26 @@ opencode_termux/
 │   ├── opencode.jsonc          ← config global do opencode
 │   ├── package.json            ← dependências de skills (npm)
 │   ├── skills/                 ← 50 skills (24 globais + 14 do obra/superpowers + 10 upstream + 2 unificadas)
-│   │   ├── code-reviewer/
-│   │   ├── executing-plans/
-│   │   ├── design-system/            ← unificado de design-system-patterns + design-tokens
-│   │   ├── frontend-complete/        ← unificado de frontend-design + designing-frontend-interfaces
-│   │   └── ... (35 outras)
 │   └── agents/                 ← subagentes (git-commit, code-review, task-planner, dev, task-build)
-│       ├── git-commit.md
-│       ├── code-review.md
-│       ├── task-planner.md
-│       ├── dev.md
-│       └── task-build.md
 ├── opencode.json               ← config DO PROJETO (skills path, permissions)
-├── run-cloudflare-tunnel.sh    ← script executado dentro do proot (Cloudflare)
-├── run-opencode-tailscale.sh   ← script executado dentro do proot (Tailscale)
+├── run-opentunnel.sh           ← launcher OpenTunnel — executado dentro do proot
 ├── bin/
-│   ├── opencode-web.sh            ← wrapper Termux (Cloudflare)
-│   ├── opencode-web-stop.sh       ← stop script (Cloudflare)
-│   ├── opencode-tailscale.sh      ← wrapper Termux (Tailscale)
-│   ├── opencode-tailscale-stop.sh ← stop script (Tailscale)
-│   ├── termux-ssh.sh              ← inicia sshd + notifica IP
-│   ├── termux-ssh-stop.sh         ← para sshd
-│   └── limpar-opencode.sh         ← limpeza manual do DB/cache do opencode
+│   ├── opencode-tunnel.sh      ← wrapper Termux fire-and-forget (sobe proot + launcher)
+│   ├── opencode-tunnel-stop.sh ← stop canônico (service stop + cleanup zombie-aware)
+│   ├── termux-ssh.sh           ← inicia sshd + notifica IP
+│   ├── termux-ssh-stop.sh      ← para sshd
+│   └── limpar-opencode.sh      ← limpeza manual do DB/cache do opencode
 ├── shell/
-│   └── aliases.sh              ← aliases bash (opencode_web, opencode_web_stop, opencode_tailscale, opencode_tailscale_stop, termux_ssh, termux_ssh_stop, limpar_opencode)
+│   └── aliases.sh              ← aliases bash (opencode_tunnel, opencode_tunnel_stop, termux_ssh, termux_ssh_stop, limpar_opencode)
 ├── scripts/
 │   └── setup.sh                ← setup em device novo (backup, symlink, npm install)
 ├── docs/                       ← documentação de referência
-│   ├── SESSION_CONTEXT_20260618.md ← contexto da sessão de criação
-│   ├── proot-distro/
-│   │   └── README.md           ← docs completas do proot-distro
-│   ├── termux/
-│   │   ├── filesystem-layout.md ← paths, $PREFIX, $TMPDIR
-│   │   ├── termux-notification.md ← API de notificações
-│   │   └── ssh-sftp-access.md   ← referência SSH/SFTP
-│   └── cloudflare/
-│       ├── quick-tunnel.md     ← Quick Tunnel / TryCloudflare
-│       ├── downloads.md        ← cloudflared arm64 .deb
-│       ├── config-file.md      ← YAML config structure
-│       └── run-parameters.md   ← tunnel run flags
-├── .env                        ← config real (OPENCODE_PORT, NTFY_TOPIC, PROJECT_DIR)
+│   ├── opencode-v2-migration-notes.md   ← notas da migração
+│   ├── proot-distro/README.md           ← login, --shared-tmp, distros, troubleshooting
+│   ├── termux/                          ← filesystem-layout, termux-notification, ssh-sftp-access
+│   ├── AGENTS_TEMPLATE.md               ← template de agentes
+│   └── MULTI_AGENT_ORCHESTRATION.md     ← orquestração multi-agente
+├── .env                        ← config real (NTFY_TOPIC, PROJECT_DIR, SSH_PORT)
 ├── .env.example                ← template
 ├── README.md                   ← tutorial completo
 └── AGENTS.md                   ← este arquivo
@@ -61,6 +41,15 @@ opencode_termux/
 - Todos os projetos enxergam skills e agentes automaticamente via `~/.config/opencode/`
 - `opencode_termux/opencode.json` usa paths relativos (`.config/opencode/...`)
 - `parecer_descritivo/opencode.json` NÃO precisa ser alterado — skills/agentes chegam via symlink global
+- **`OPENCODE_CONFIG` com path ABSOLUTO**: o daemon do service mode faz `process.chdir($HOME)` e o
+  cwd vira `/root`; o `run-opentunnel.sh` define `OPENCODE_CONFIG="$SCRIPT_DIR/opencode.json"`.
+- **`OPENCODE_DB` prefixado por invocação**: sem ele o daemon resolve o DB padrão (`~/.local/share/opencode/opencode.db`),
+  compartilhado com o TUI; o launcher usa `OPENCODE_TUNNEL_DB` (default: `$SECRET_DIR/opencode.db`) — o DB efetivo vive no path de `OPENCODE_DB`.
+- **Senha do serviço**: gerada e persistida via `service set password` no `service.json`
+  (`~/.config/opencode/service.json`) — NUNCA no `.env`, NUNCA via `OPENCODE_PASSWORD`/
+  `OPENCODE_SERVER_PASSWORD` (ambos são ignorados em service mode); o `service.json`
+  é removido no cleanup (guarda a senha em texto claro no repo).
+- **`.env` loading**: os scripts carregam `.env` de `$SCRIPT_DIR` (raiz do repo), não do CWD
 - Plans específicos de projeto (ex: `parecer_descritivo/.opencode/plans/`) permanecem no projeto
 
 ## Setup em Device Novo
@@ -77,43 +66,86 @@ source shell/aliases.sh        # ou adicionar ao ~/.bashrc
 cp .env.example .env           # e editar
 ```
 
+O `scripts/setup.sh` é V2-only: instala as dependências de skills (`npm install`), grava
+a versão do CLI em `.config/opencode/opencode-version.txt` e registra o `source` acima no `~/.bashrc`.
+
 ## Scripts de Execução
 
-### `bin/opencode-web.sh`
+### `run-opentunnel.sh`
 
-Manager fire-and-forget para expor OpenCode Web via Cloudflare Quick Tunnel.
+Launcher canônico do canal OpenTunnel (service mode do V2), executado **dentro do proot**
+(`proot-distro login ubuntu --shared-tmp`). Contrato de invocação: `exec` — nunca `bash -c`
+sem `exec`. Fluxo:
 
-Variáveis (via `.env` ou env var):
-
-| Variável | Default | Descrição |
-| --- | --- | --- |
-| `OPENCODE_PORT` | `4096` | Porta local do OpenCode Web |
-| `OPENCODE_HOSTNAME` | `127.0.0.1` | Hostname do opencode web (usar `127.0.0.1` dentro do proot — `0.0.0.0` crasha com `getifaddrs`) |
-| `NTFY_TOPIC` | `opencode-tunnel` | Tópico ntfy.sh para notificação |
-| `PROJECT_DIR` | diretório do script | Onde está `run-cloudflare-tunnel.sh` (raiz deste repo, não o projeto de destino) |
-| `NOTIFY_FILE` | `$PREFIX/tmp/opencode_url.txt` | Handoff da URL |
-| `PID_FILE` | `$PREFIX/tmp/opencode_web.pid` | PID do processo |
-| `LOG_FILE` | `$PREFIX/tmp/opencode_web.log` | Log da execução no proot |
-
-### `run-cloudflare-tunnel.sh`
-
-Executado **dentro do proot** (`--shared-tmp`). Sobe `opencode web` + `cloudflared tunnel` + ntfy push.
-
-### `bin/opencode-tailscale.sh`
-
-Wrapper fire-and-forget para expor OpenCode Web via Tailscale (alternativa ao Cloudflare Quick Tunnel).
+1. `umask 077` — todo arquivo criado nasce em modo `600`
+2. Define `OPENCODE_CONFIG` absoluto e `OPENCODE_DB` isolado por invocação
+3. Persiste o segredo do serviço fora do repo — escrita atômica `.tmp` → `chmod 600` → `mv -f`
+4. `service set password`/`env`/`remote true` → `service start` — sobe o daemon
+5. `pair --remote --yes` — gera o pairing link e a senha estável
+6. Handoff dos 3 arquivos em `/tmp` (== `$PREFIX/tmp` do Termux, via `--shared-tmp`):
+   `/tmp/opencode_tunnel_url.txt`, `/tmp/opencode_tunnel_pair.txt`,
+   `/tmp/opencode_tunnel_password.txt` — todos `600`, escrita atômica
+7. Notificação ntfy com SOMENTE a URL pública (tópico aleatório persistido em `$SECRET_DIR/ntfy-topic`); senha e pairing link ficam só no canal local
+8. Route persistida fora do repo (`$SECRET_DIR/route`): a URL pública não muda entre execuções; o `service.json` (senha em texto claro) é removido no cleanup
 
 Variáveis (via `.env` ou env var):
 
 | Variável | Default | Descrição |
 | --- | --- | --- |
-| `OPENCODE_PORT` | `4096` | Porta local do OpenCode Web |
-| `OPENCODE_HOSTNAME` | `127.0.0.1` | Hostname do opencode web |
-| `NTFY_TOPIC` | `opencode-tunnel` | Tópico ntfy.sh para notificação |
-| `NOTIFY_FILE` | `$PREFIX/tmp/opencode_tailscale_url.txt` | Handoff da URL |
-| `PID_FILE` | `$PREFIX/tmp/opencode_tailscale.pid` | PID do processo |
-| `LOG_FILE` | `$PREFIX/tmp/opencode_tailscale.log` | Log da execução no proot |
-| `TAILSCALE_SERVE_HTTP` | `true` | Usar `tailscale serve --http` (HTTP) ou sem (HTTPS) |
+| `OPENCODE_BIN` | `opencode2-latest` | Binário do V2 (canal `latest` tem o subcomando `service`) |
+| `OPENCODE_TUNNEL_SECRET_DIR` | `/root/.local/share/opencode-tunnel` | Segredos, route, status e log do launcher (fora do repo, `600`) |
+| `OPENCODE_TUNNEL_DB` | `$SECRET_DIR/opencode.db` | DB isolado por invocação (`OPENCODE_DB` do daemon) |
+
+### `bin/opencode-tunnel.sh`
+
+Wrapper Termux fire-and-forget: valida pré-requisitos, remove handoffs de execuções
+anteriores (evita falso-verde), adquiri wake lock, sobe o proot com o launcher
+(`disown` + PID file), espera os 3 handoffs (até 90s, modo `600`) em paths fixos
+(`$PREFIX/tmp/opencode_tunnel_{url,pair,password}.txt`) e entrega a notificação local —
+o botão "Copiar senha" lê o handoff no toque; a senha nunca sai por canal remoto.
+
+Variáveis (via `.env` ou env var):
+
+| Variável | Default | Descrição |
+| --- | --- | --- |
+| `PID_FILE` | `$PREFIX/tmp/opencode_tunnel.pid` | PID do processo proot |
+| `LOG_FILE` | `$PREFIX/tmp/opencode_tunnel.log` | Log da execução no proot |
+| `PROJECT_DIR` | diretório do script | Projeto exibido no log de inicialização (informativo) |
+
+### `bin/opencode-tunnel-stop.sh`
+
+Stop canônico, em dois shells: a parada canônica (`service stop`) e a varredura de
+residuais rodam DENTRO do proot (o SIGTERM no PID do proot não propaga para o
+launcher interno); o cleanup dos artefatos compartilhados (`service.json`, handoffs,
+PID file) roda no Termux. Kill zombie-aware (`kill -0` + `is_zombie()` + `kill_graceful`:
+SIGTERM → espera → SIGKILL) e `stty sane` no fim (reset pós-proot). Route e identidade
+são preservadas (URL estável); `--purge-identity` remove a identidade dentro do proot.
+
+Variáveis (via `.env` ou env var):
+
+| Variável | Default | Descrição |
+| --- | --- | --- |
+| `OPENCODE_BIN` | `opencode2-latest` | Binário do V2 usado no `service stop` |
+| `PID_FILE` | `$PREFIX/tmp/opencode_tunnel.pid` | PID do processo proot |
+| `LOG_FILE` | `$PREFIX/tmp/opencode_tunnel.log` | Log da execução no proot |
+
+### `bin/limpar-opencode.sh`
+
+Limpeza manual do DB/cache do V2 — uso: `limpar-opencode.sh [--yes] [--force-live-db]`.
+O subcomando `db` não existe no V2: a limpeza é por REMOÇÃO DO ARQUIVO, com o serviço
+parado antes (`service stop`), o `service.json` removido e o teste funcional via `stats`
+(que autostarta o serviço — o trap remove o `service.json` de novo). Preserva
+`auth.json`/`account.json`, o config versionado, `~/.cache/opencode` e `/tmp/opencode/`.
+Gate fail-closed (rc=1) com servidor em produção segurando o DB — só `--force-live-db` assume o risco.
+
+Variáveis (via `.env` ou env var):
+
+| Variável | Default | Descrição |
+| --- | --- | --- |
+| `OPENCODE_BIN` | `opencode2-latest` | Binário do V2 (`service` só existe a partir da versão 2) |
+| `OPENCODE_BACKUP_FILE` | — | Caminho do backup citado no relatório (override) |
+| `LIMPAR_SNAPSHOTS` | `0` | `1` = também remove os snapshots |
+| `OPENCODE_DB` | — | Se exportado, o DB efetivo vive em outro path (o script detecta) |
 
 ### `bin/termux-ssh.sh`
 
@@ -135,12 +167,14 @@ Para o serviço sshd: kill graceful → kill -9 → cleanup.
 
 50 skills em `.config/opencode/skills/` (24 globais + 14 do obra/superpowers + 10 upstream + 2 unificadas), além de `customize-opencode` (built-in do opencode, sem diretório).
 Subagentes: `git-commit`, `code-review`, `task-planner`, `dev`, `task-build` (prompts em `.config/opencode/agents/`).
-Lista completa: `opencode.json` permission.skill e `docs/SESSION_CONTEXT_20260618.md`.
+Lista completa: `opencode.json` permission.skill.
 
 ## Dependências (device)
 
-- `npm install -g opencode-linux-arm64 --force` (dentro do proot Ubuntu)
-- `cloudflared` (dentro do proot, .deb arm64)
+- `@opencode/cli` via npm (V2, 2.4.x), dentro do proot Ubuntu — o canal `latest` fornece o binário `opencode2-latest` (versão registrada em `.config/opencode/opencode-version.txt`)
+- `proot-distro` + distro ubuntu (`--shared-tmp` nos logins que compartilham `/tmp`)
+- Termux:API (app `com.termux.api`) — sem ele a notificação local fica degradada (a URL pública continua chegando pelo ntfy)
+- Nenhum pacote `opencode-linux-arm64` e nenhum binário de túnel externo: o túnel é o service mode do próprio CLI V2
 
 ## Convenções e Gotchas
 
@@ -148,38 +182,43 @@ Lista completa: `opencode.json` permission.skill e `docs/SESSION_CONTEXT_2026061
   (não `/bin/bash` — não existe no Termux). Scripts dentro do proot usam
   `#!/usr/bin/env bash`.
 - **`--shared-tmp`**: Mapeia `/tmp` do proot para `$PREFIX/tmp` do Termux.
-  Essencial para handoff da URL via `$PREFIX/tmp/opencode_url.txt`. Não remover.
+  Essencial para o handoff dos 3 arquivos (`/tmp/opencode_tunnel_{url,pair,password}.txt`). Não remover.
   → Detalhes: `docs/proot-distro/README.md`, `docs/termux/filesystem-layout.md`
-- **`exec` no proot**: Dentro do proot, o `bash -c` faz `cd "$1" && exec ./run-cloudflare-tunnel.sh`
-  — substitui o bash, evita processo orfão. Não refatorar para `bash -c` sem `exec`.
-- **Fire-and-forget**: `disown` + PID file — o opencode tem bug onde Ctrl+C não
-  termina (#21505). O manager só inicia e sai; use `opencode_web_stop` para parar.
+- **`exec` no proot**: Dentro do proot, o `bash -c` faz `cd "$1" && exec ./run-opentunnel.sh`
+  — substitui o bash, evita processo órfão. Não refatorar para `bash -c` sem `exec`.
+- **Fire-and-forget**: `disown` + PID file — o CLI tem bug onde Ctrl+C não
+  termina (#21505). O manager só inicia e sai; use `opencode_tunnel_stop` para parar.
 - **`kill -0`**: Padrão POSIX para testar se processo existe, mas retorna 0 para
-  processos zumbis (não é teste suficiente de vida). O stop script combina
-  `kill -0` com `is_zombie()` para detectar zumbis antes de tentar matar.
-  A limpeza de órfãos agora roda por padrão (mesmo sem PID file).
+  processos zumbis (não é teste suficiente de vida). O stop canônico
+  (`bin/opencode-tunnel-stop.sh`) combina `kill -0` com `is_zombie()` para
+  detectar zumbis antes de tentar matar. A limpeza de órfãos roda por padrão
+  (mesmo sem PID file).
+- **Kill amplo proibido**: NUNCA matar processos por padrão amplo de nome
+  (`pkill -f`/`pgrep -f` com padrão do serviço) — o padrão alcança sessões
+  TUI/dev legítimas do mesmo CLI. O stop canônico mata por PID file + varredura
+  zombie-aware dentro do proot.
 - **`stty sane`** no stop: Reset de terminal pós-proot (quirk Termux). Não remover.
 - **`termux-notification-remove`** removido: Causa abertura de configurações de bateria
   em MIUI/Xiaomi. A notificação com `--id` e `--ongoing` é limpa automaticamente
   pelo Android quando o processo termina.
   → Detalhes: `docs/termux/termux-notification.md`
 - **`.env` loading**: Scripts carregam `.env` de `$SCRIPT_DIR` (raiz do repo), não do CWD.
-  `run-cloudflare-tunnel.sh` dentro do proot também carrega do CWD (que é o mesmo dir).
-- **`.config/opencode/.gitignore`**: Ignora `node_modules`, `bun.lock`, `.gitignore`
-  e `service.json` — intencional (mantém package.json/lock versionados, exclui
-  node_modules). O arquivo é **local-only**: **não versionado e auto-ignorado**
-  (ele se auto-ignora via a própria entrada `.gitignore`, então nunca entra no
-  índice). A garantia **repo-wide** do ignore de `service.json` está no
-  `.gitignore` da **raiz** do repo (`.config/opencode/service.json`) — num clone
-  novo o arquivo local não existe, e é a regra da raiz que impede versionar a
-  senha do servidor em texto claro.
+  O `run-opentunnel.sh` dentro do proot também carrega do CWD (que é o mesmo dir).
+- **`.config/opencode/.gitignore`**: Ignora `node_modules`, `bun.lock` e o
+  próprio `.gitignore` — intencional (mantém package.json/lock versionados,
+  exclui node_modules). O arquivo é **local-only**: **não versionado e
+  auto-ignorado** (ele se auto-ignora via a própria entrada `.gitignore`, então
+  nunca entra no índice). O ignore de `service.json` NÃO está no arquivo local —
+  a garantia **repo-wide** está no `.gitignore` da **raiz** do repo
+  (`.config/opencode/service.json`) — num clone novo o arquivo local não existe,
+  e é a regra da raiz que impede versionar a senha do servidor em texto claro.
 - **`opencode.json`**: usa paths relativos `.config/opencode/skills/`.
   Agentes são definidos via markdown em `.config/opencode/agents/` (auto-descobertos).
-- **`permission.task` (OpenCode 1.18.2)**: Substitui o `rbac` custom. Controla
+- **`permission.task` (OpenCode 2)**: Substitui o `rbac` custom. Controla
   quais subagentes um agente pode invocar via Task tool.
 
   > **⚠️ WARN**: `permission.task` NÃO é suportado no frontmatter .md dos agentes.
-  > O parser do OpenCode 1.18.2 ignora este campo em arquivos .md.
+  > O parser ignora este campo em arquivos .md.
   > Para configurar isolamento de subagentes, use `opencode.json` do projeto (seção `"agent"`).
   > Ver seção 9.6.3 de `docs/MULTI_AGENT_ORCHESTRATION.md` para detalhes.
 
@@ -198,12 +237,13 @@ Lista completa: `opencode.json` permission.skill e `docs/SESSION_CONTEXT_2026061
   
 - **Cores dos agentes**: Cada agente tem uma cor distinta no TUI:
   `task-build`=blue, `task-planner`=green, `dev`=orange, `code-review`=purple, `git-commit`=gray.
-- **`0.0.0.0` crasha dentro do proot**: O `opencode web --hostname 0.0.0.0` falha
-  com `getifaddrs returned an error` porque o proot não expõe interfaces de rede.
-  Use `127.0.0.1` (default) dentro do proot; o cloudflared conecta em `127.0.0.1`.
+- **proot não expõe interfaces de rede**: binds explícitos em todas as interfaces
+  falham dentro do proot (o daemon não consegue enumerar as interfaces do device).
+  O service mode escuta no default (`127.0.0.1`) e a rota do túnel conecta nele —
+  não force bind de todas as interfaces dentro do proot.
   → Detalhes: `docs/proot-distro/README.md` (section: networking limitations)
-- **Log de diagnóstico**: Saída do proot vai para `$PREFIX/tmp/opencode_web.log`.
-  Se o tunnel não subir, consulte este arquivo.
+- **Log de diagnóstico**: Saída do proot vai para `$PREFIX/tmp/opencode_tunnel.log`
+  (`LOG_FILE`). Se o túnel não subir, consulte este arquivo.
 
 ## Referências Externas
 
@@ -212,32 +252,29 @@ para acesso offline e versionamento no repositório.
 
 | Doc | Cobre | Usado por |
 | --- | --- | --- |
-| `docs/proot-distro/README.md` | Login, `--shared-tmp`, distros, troubleshooting | `opencode-web.sh`, `setup.sh` |
+| `docs/proot-distro/README.md` | Login, `--shared-tmp`, distros, troubleshooting | `run-opentunnel.sh`, `bin/opencode-tunnel.sh` |
 | `docs/termux/filesystem-layout.md` | `$PREFIX`, `$TMPDIR`, hierarquia de dirs | Todos os scripts (paths de handoff) |
-| `docs/termux/termux-notification.md` | Flags, `--id`, `--ongoing`, `--action` | `opencode-web.sh` (notificação) |
-| `docs/termux/ssh-sftp-access.md` | SSH/SFTP setup, Termius, caminhos | `termux-ssh.sh` |
-| `docs/cloudflare/quick-tunnel.md` | URL format, stderr parsing, ephemeral tunnels | `run-cloudflare-tunnel.sh` |
-| `docs/cloudflare/downloads.md` | `.deb` arm64, versões, checksums | `setup.sh`, README tutorial |
-| `docs/cloudflare/config-file.md` | YAML structure, `ingress:` rules | Não usado ainda (futuro) |
-| `docs/cloudflare/run-parameters.md` | `tunnel --url`, `--protocol`, log flags | `run-cloudflare-tunnel.sh` |
-| `docs/tailscale/README.md` | Tailscale setup, uso, troubleshooting | `opencode-tailscale.sh` (alternativa ao Cloudflare) |
+| `docs/termux/termux-notification.md` | Flags, `--id`, `--ongoing`, `--action` | `bin/opencode-tunnel.sh` (notificação) |
+| `docs/termux/ssh-sftp-access.md` | SSH/SFTP setup, Termius, caminhos | `bin/termux-ssh.sh` |
+| `docs/MULTI_AGENT_ORCHESTRATION.md` | Orquestração, RBAC, circuit breaker, anti-padrões | Agentes e skills |
+| `docs/opencode-v2-migration-notes.md` | Notas da migração para o V2/service mode | Registro de decisões |
+| `docs/AGENTS_TEMPLATE.md` | Template de agentes | Criação/edição de subagentes |
+| `docs/decisions/` (ADR-001 a ADR-009) | Decisões arquiteturais do workflow | Contexto de decisões |
 
-> **Staleness**: Estas docs são cópias estáticas de repositórios externos.
-> Data de snapshot: **19/06/2026**. Se alguma ferramenta quebrar após atualização,
-> verifique se a doc local ainda corresponde à versão instalada.
+> **Staleness**: As docs de `proot-distro/` e `termux/` são cópias estáticas de
+> repositórios externos. Data de snapshot: **19/06/2026**. Se alguma ferramenta
+> quebrar após atualização, verifique se a doc local ainda corresponde à versão
+> instalada.
 
 ## Leitura Recomendada por Tarefa
 
 | Tarefa | Docs para ler |
 | --- | --- |
-| **Setup em device novo** | `proot-distro/README.md`, `cloudflare/downloads.md`, `termux/filesystem-layout.md` |
-| **Debug do tunnel não subir** | `cloudflare/quick-tunnel.md`, `cloudflare/run-parameters.md` |
-| **Mudar porta/host do opencode** | `termux/filesystem-layout.md`, `cloudflare/config-file.md` |
+| **Setup em device novo** | `proot-distro/README.md`, `termux/filesystem-layout.md` |
+| **Debug do túnel não subir** | Log em `$PREFIX/tmp/opencode_tunnel.log`, `proot-distro/README.md` (troubleshooting) |
 | **Adicionar notificação customizada** | `termux/termux-notification.md` |
-| **Atualizar cloudflared** | `cloudflare/downloads.md`, `cloudflare/run-parameters.md` |
-| **Migrar de Quick Tunnel para named tunnel** | `cloudflare/config-file.md`, `cloudflare/run-parameters.md` |
-| **Setup Tailscale** | `tailscale/README.md` |
-| **Debug Tailscale** | `tailscale/README.md` (troubleshooting) |
+| **Acesso remoto SSH/SFTP** | `termux/ssh-sftp-access.md` |
+| **Decisões da migração e do workflow** | `opencode-v2-migration-notes.md`, `decisions/ADR-*` |
 
 ## Agent Workflow — Orquestração
 
@@ -249,7 +286,7 @@ para acesso offline e versionamento no repositório.
 
 Para tabela completa de qual agente usar para cada tarefa, veja `docs/MULTI_AGENT_ORCHESTRATION.md` (seção 1, "Quando usar task-build vs. abordagem manual").
 
- > **Isolamento**: agentes inferiores (`dev`, `code-review`, `task-planner`, `git-commit`) NÃO possuem `permission.task: []` no frontmatter (não suportado pelo parser do OpenCode 1.18.2). Para isolar subagentes, configure `permission.task` no `opencode.json` do projeto.
+ > **Isolamento**: agentes inferiores (`dev`, `code-review`, `task-planner`, `git-commit`) NÃO possuem `permission.task: []` no frontmatter (não suportado pelo parser). Para isolar subagentes, configure `permission.task` no `opencode.json` do projeto.
 
 ### Padrões de orquestração
 
@@ -295,51 +332,26 @@ O loop resumido abaixo cobre os passos essenciais para pipelines orquestrados:
 
 Para anti-padrões detalhados, veja `docs/MULTI_AGENT_ORCHESTRATION.md` (seção 9.2).
 
-## Melhorias Recentes
+## Registro de Mudanças Recentes
 
-- Migração para OpenCode 1.18.1: agentes em markdown puro (frontmatter YAML com `hidden`, `color`, `temperature`), permissões nativas (`permission.task` — funciona via `opencode.json`, NÃO no frontmatter .md), `plan_enter`/`plan_exit` removidos
-- plan-reviewer como skill obrigatória
-- Steps 4b/4c no task-build
-- Timeouts padronizados (plan-reviewer=3min, code-review 10min/5min)
-- Code review explícito antes de cada commit
-- 10 skills upstream instaladas (devops-engineer, cloud-architect, sql-pro, sre-engineer, monitoring-expert, security-reviewer, debugging-wizard, architecture-designer, terraform-engineer, microservices-architect)
-- Criação manual de plano removida (task-build apenas delega)
-- Unificação de skills de design/frontend: `design-system-patterns` + `design-tokens` → `design-system`; `frontend-design` + `designing-frontend-interfaces` → `frontend-complete`
-- Atualização para OpenCode 1.18.2: subagentes isolados por padrão (`subagent_depth`), `@opencode-ai/plugin` `^1.18.0` → `^1.18.2`
-- Atualização para OpenCode 1.18.3: patch de desktop, `@opencode-ai/plugin` `^1.18.2` → `^1.18.3`
-- Atualização para OpenCode 1.18.4: Desktop v2 layout, fix subagentes aninhados, `@opencode-ai/plugin` `^1.18.3` → `^1.18.4`
-- Atualização para OpenCode 1.18.5: fix Claude adaptive thinking, fix Mistral reasoning/caching, `@opencode-ai/plugin` `^1.18.4` → `^1.18.5`
-- Atualização para OpenCode 1.18.10: MCP OAuth/reconnect, legacy MCP compat, `@opencode-ai/plugin` `^1.18.5` → `^1.18.10`
-- Atualização para OpenCode 1.18.11: fix MCP SSE reconnect loops, fix provider reasoning fields, `@opencode-ai/plugin` `^1.18.10` → `^1.18.11`
-- Atualização para OpenCode 1.18.13: TUI PR context, desktop RTL/i18n, `@opencode-ai/plugin` `^1.18.11` → `^1.18.13`
-- Atualização para OpenCode 1.18.15: xAI device-code flow, retry de erros transientes, `@opencode-ai/plugin` `^1.18.13` → `^1.18.15`
-- Atualização para OpenCode 1.18.18: config parsing robusto, retry caps, fix Kimi/xAI, `@opencode-ai/plugin` `^1.18.15` → `^1.18.18`
-- Atualização para OpenCode 1.18.21: subagent failures resumíveis (task_id), retry network errors, Vertex AI REP routing, `@opencode-ai/plugin` `^1.18.18` → `^1.18.21`
-- Atualização para OpenCode 1.18.25: fix Azure auth (CLI sign-in sem Bun), fix Bedrock reasoning cache, Azure Entra ID sign-in, V1 lê config V2, `@opencode-ai/plugin` `^1.18.21` → `^1.18.25`
-- Atualização para OpenCode 1.18.27: timeouts de 5 min (provider header + streamed chunks), Anthropic thinking blockBinding opt-out, fix Claude 5 thinking blocks, fix Bedrock GPT-5.6 reasoning, `@opencode-ai/plugin` `^1.18.25` → `^1.18.27`
-- Atualização para OpenCode 1.18.30: Astra system prompt GPT-6, fix Bedrock DeepSeek model IDs, SDK updates Azure/OpenAI, GitLab reasoning variants, `@opencode-ai/plugin` `^1.18.27` → `^1.18.30`
-- Atualização para OpenCode 1.18.34: fix limites de chunk ACP em session model/effort/mode/reasoning, erros de auth de remote config no TUI, adaptive thinking resumido no GitHub Copilot, fix Bedrock image attachments (Claude/Nova/Llama 4), fix streaming usage Together AI, timeouts do Cloudflare AI Gateway, falhas de lançamento do MCP browser reportadas, debug config redige credenciais, defaults de thinking e effort do Gemini, headers de identidade de sessão namespaced, assinatura de binários macOS, `@opencode-ai/plugin` `^1.18.30` → `^1.18.34`
-- Atualização para OpenCode 1.19.3: stats legíveis por agentes (redirects canônicos + formatos JSON/Markdown), tool results do xAI incluem imagens suportadas, `opencode upgrade --major` para OpenCode 2 e `/update` manual no TUI (updates não mais automáticos), session sharing descontinuado, linha 1.x nunca oferece 2.x como update regular (só `/update` ou `--major`), reasoning variants configuráveis via model reasoning options, `@opencode-ai/plugin` `^1.18.34` → `^1.19.3`
-- Stop script melhorado (14/08/2026, dc4f00a): limpeza de órfãos e zumbis por padrão — carrega .env, mata proot zombie-aware, limpa run-cloudflare-tunnel.sh + porta + cloudflared (com porta), nunca pkill -f "opencode web" (risco TUI); validado no device (4 cenários)
-- Melhorias nos agentes (19–21/08/2026): 5 rodadas de melhorias baseadas em pesquisa de boas práticas da comunidade — task-build (`58fc4ea`)
-- Melhorias nos agentes (19–21/08/2026): dev (`609d579`)
-- Melhorias nos agentes (19–21/08/2026): task-planner (`68e2b11`)
-- Melhorias nos agentes (19–21/08/2026): code-review (`825294a`)
-- Melhorias nos agentes (19–21/08/2026): git-commit (`5a1bf2b`)
-- Lote de consistência dos prompts (17/11/2026): budget de granulação multi-dimensional (6 dimensões) como critério de roteamento e gate 6-pre no `task-build`, re-review escopado por tentativa, contadores operacionais de tentativas/delegações, failure modes (posse, ordem de efeitos, modo do arquivo, comportamento real da CLI) no `dev`
+Registro curto e atual; o histórico completo de versões e melhorias vive no git
+(`git log`) e nas notas da migração — esta seção lista apenas o estado vigente:
 
-Para uma lista completa de melhorias, novidades e decisões recentes, consulte `docs/MULTI_AGENT_ORCHESTRATION.md`.
+- Migração para o OpenCode 2 em service mode (OpenTunnel): binário `opencode2-latest`, `service start/stop`, `pair --remote` — canais de túnel externos removidos
+- Scripts canônicos: `run-opentunnel.sh`, `bin/opencode-tunnel.sh`, `bin/opencode-tunnel-stop.sh`, `bin/limpar-opencode.sh` — stop zombie-aware e limpeza de órfãos por padrão
+- Plugin/SDK globais alinhados ao V2 (`@opencode/plugin`, `@opencode/sdk`)
+- O stop canônico nunca mata por padrão amplo de nome (usa PID file + varredura zombie-aware dentro do proot)
+- Prompts dos agentes: budget de granulação multi-dimensional (6 dimensões) como critério de roteamento e gate no `task-build`; failure modes (posse, ordem de efeitos, modo do arquivo, comportamento real da CLI) no `dev`
+- ADRs 001–009 registram as decisões do workflow em `docs/decisions/`
+
+Para o registro completo da migração e das decisões, consulte `docs/opencode-v2-migration-notes.md`, `docs/decisions/` e o histórico do git.
 
 ## Comandos Úteis
 
 ```bash
 # Execução
-opencode_web              # inicia OpenCode Web + tunnel
-opencode_web_stop         # para
-
-# Tailscale
-opencode_tailscale           # inicia OpenCode Web via Tailscale
-opencode_tailscale_stop      # para
+opencode_tunnel           # inicia o serviço + túnel (fire-and-forget, notifica)
+opencode_tunnel_stop      # para (service stop + cleanup zombie-aware)
 
 # SSH/SFTP
 termux_ssh                # inicia sshd + notifica IP
@@ -349,12 +361,7 @@ termux_ssh_stop           # para sshd
 limpar_opencode           # limpa DB/cache do opencode
 
 # Status manual
-cat $PREFIX/tmp/opencode_web.pid   # PID
-cat $PREFIX/tmp/opencode_url.txt   # URL ativa
-cat $PREFIX/tmp/opencode_web.log   # Log de diagnóstico
-
-# Status Tailscale
-cat $PREFIX/tmp/opencode_tailscale.pid   # PID
-cat $PREFIX/tmp/opencode_tailscale_url.txt   # URL ativa
-cat $PREFIX/tmp/opencode_tailscale.log   # Log de diagnóstico
+cat $PREFIX/tmp/opencode_tunnel.pid             # PID do processo proot
+cat $PREFIX/tmp/opencode_tunnel.log             # Log de diagnóstico
+ls -l /tmp/opencode_tunnel_{url,pair,password}.txt   # handoffs (modo 600)
 ```

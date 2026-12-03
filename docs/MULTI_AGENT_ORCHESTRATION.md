@@ -1,7 +1,7 @@
 # Orquestração Multi-Agente — Guia Completo
 
-> **Última atualização**: 2026-10-17
-> **Versão do sistema**: 5 agentes + 50 skills + OpenCode 1.19.3
+> **Última atualização**: 2026-12-01
+> **Versão do sistema**: 5 agentes + 50 skills + OpenCode 2 (service mode)
 > **Complementa**: `AGENTS.md` (overview do repositório)
 
 ## 1. Visão Geral
@@ -411,7 +411,7 @@ ls ~/.config/opencode/skills/ | grep -i "frontend"
 
 ### 5.1 Controle de delegação entre agentes
 
-O OpenCode 1.18.2 usa `permission.task` para controlar quais subagentes um
+O OpenCode 2 usa `permission.task` para controlar quais subagentes um
 agente pode invocar via Task tool. Isso substitui o `rbac` custom usado
 anteriormente.
 
@@ -435,7 +435,7 @@ Regras são avaliadas em ordem; a última regra matching vence.
 | `git-commit` (subagent) | `[]` | Ninguém |
 
 > **⚠️ WARN**: `permission.task` funciona apenas no `opencode.json`, NÃO no frontmatter .md.
-> No **OpenCode 1.18.2**, subagentes são isolados por padrão (`subagent_depth=0`) —
+> No **OpenCode 2**, subagentes são isolados por padrão (`subagent_depth=0`) —
 > não precisam de `permission.task: []` para não chamarem outros subagentes.
 > `permission.task` no JSON ainda funciona para controle granular quando necessário.
 
@@ -450,7 +450,7 @@ Regras são avaliadas em ordem; a última regra matching vence.
 > **⚠️ Nota**: `permission.task` funciona apenas no `opencode.json`, NÃO no frontmatter .md.
 > Ver seção 9.6.3 para detalhes.
 >
-> **Novo no 1.18.2**: Subagentes não podem mais lançar subagentes aninhados por padrão.
+> **Comportamento no OpenCode 2**: Subagentes não podem lançar subagentes aninhados por padrão.
 > A configuração `subagent_depth=0` (default) impede que subagentes chamem outros
 > subagentes. Para permitir, configure `subagent_depth` no `opencode.json` do projeto.
 >
@@ -478,7 +478,7 @@ Regras são avaliadas em ordem; a última regra matching vence.
   `dev`=orange, `code-review`=purple, `git-commit`=gray
 
 > **⚠️ Nota**: As regras acima valem para `permission.task` em `opencode.json`.
-> No frontmatter .md, `permission.task` é ignorado pelo parser do OpenCode 1.18.2 (ver 9.6.3).
+> No frontmatter .md, `permission.task` é ignorado pelo parser do OpenCode (ver 9.6.3).
 
 ## 6. Mecanismos de Robustez
 
@@ -824,7 +824,7 @@ O template completo para criação de `AGENTS.md` em projetos alvo está dispon�
 - Anti-padrões e gotchas específicas do projeto
 - Comandos úteis e leitura recomendada
 
-**Uso**: Copie o template para `AGENTS.md` na raiz do projeto e preencha todos os `{PLACEHOLDERS}`. Consulte também `docs/SESSION_CONTEXT_20260618.md` para contexto da sessão de criação.
+**Uso**: Copie o template para `AGENTS.md` na raiz do projeto e preencha todos os `{PLACEHOLDERS}`.
 
 ## 9. Gotchas e Práticas Recomendadas
 
@@ -852,7 +852,7 @@ O template completo para criação de `AGENTS.md` em projetos alvo está dispon�
 - ❌ **Não usar skill** → re-inventar wheel quando skill já resolve
 - ❌ **Commitar sem review** → code quality degrada
 - ❌ **Assumir flags** → sempre confirmar na doc local antes de modificar scripts
-- ❌ **Não verificar versão** → `cloudflared version`, `proot-distro list` contra doc local
+- ❌ **Não verificar versão** → `opencode2-latest --version`, `proot-distro list` contra doc local
 
 ### 9.3 Checklist de Setup (Projeto Novo)
 
@@ -906,7 +906,7 @@ Agentes ainda podem usar `echo "content" > file` mesmo com deny patterns.
 ### 9.6 YAML Frontmatter Gotchas
 
 > **Lição aprendida em 15/07/2026**: Edição manual dos frontmatters dos agentes
-> causou quebras no OpenCode 1.18.1. Estas são as armadilhas conhecidas.
+> causou quebras no parser YAML. Estas são as armadilhas conhecidas.
 
 #### 9.6.1 Hex colors precisam de aspas
 
@@ -937,12 +937,12 @@ Cores nomeadas (purple, orange, gray, etc.) não precisam de aspas.
 | `permission.question` | ✅ Sim | ✅ Sim |
 | **`permission.task`** | **❌ Não** | **✅ Sim** |
 
-**Problema**: O parser YAML do OpenCode 1.18.2 ignora `task` dentro de `permission:` no frontmatter .md.
+**Problema**: O parser YAML do OpenCode ignora `task` dentro de `permission:` no frontmatter .md.
 
 **Workaround**: Configurar `permission.task` no `opencode.json` do projeto (seção `"agent"`),
 não no frontmatter .md. Ou aceitar que subagentes podem chamar outros subagentes.
 
-> **NOTA para 1.18.2**: Com a atualização para OpenCode 1.18.2, subagentes são
+> **NOTA (OpenCode 2)**: Subagentes são
 > isolados por padrão (`subagent_depth=0`). O workaround acima é menos crítico
 > agora, mas `permission.task` no `opencode.json` ainda funciona para controle
 > granular quando necessário.
@@ -1052,9 +1052,9 @@ Skills que orquestram fluxos de trabalho:
 | `using-git-worktrees` | Isolamento de branch | Desenvolvimento |
 | `verification-before-completion` | Verificação pré-commit | Qualidade |
 
-### 11.4 Agentes Built-in do OpenCode 1.18.2
+### 11.4 Agentes Built-in do OpenCode
 
-O OpenCode 1.18.2 inclui 5 agentes built-in que complementam nossos agentes customizados:
+O OpenCode 2 inclui agentes built-in que complementam nossos agentes customizados:
 
 | Agente | Tipo | Descrição |
 | -------- | ------ | ----------- |

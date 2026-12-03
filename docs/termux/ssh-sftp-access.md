@@ -46,6 +46,22 @@ termux_ssh_stop
 
 O sshd do Termux roda na porta **8022** (não 22). Isso evita conflito com outros serviços e não requer root.
 
+## Variáveis (.env)
+
+Variáveis do `.env` da raiz do repo relacionadas ao SSH e ao túnel
+(carregado de `$SCRIPT_DIR`, não do CWD). As três primeiras são lidas por
+`bin/termux-ssh.sh` (alias `termux_ssh`); `PROJECT_DIR` é lida por
+`bin/opencode-tunnel.sh` (wrapper do túnel):
+
+| Variável | Default | Descrição |
+| --- | --- | --- |
+| `NTFY_TOPIC` | `opencode-tunnel` | Tópico ntfy.sh para a notificação push com o comando SSH |
+| `SSH_PORT` | `8022` | Porta do sshd |
+| `SSHD_PID_FILE` | `$PREFIX/tmp/termux_sshd.pid` | Arquivo do PID do sshd |
+| `PROJECT_DIR` | diretório do repo | Projeto exibido no log de inicialização do wrapper do túnel (informativo) |
+
+Aliases (definidos em `shell/aliases.sh`): `termux_ssh` inicia o sshd e `termux_ssh_stop` para.
+
 ## Configuração no Termius
 
 1. Abra o Termius → **New Host**
@@ -112,5 +128,5 @@ ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N ""
 
 - O sshd roda como **root** no Termux (não é root real do Android)
 - Use senha forte — o Termux está exposto na rede local
-- Para acesso externo, use VPN ou Cloudflare Tunnel (não exponha porta 8022 na internet)
+- Para acesso externo, use VPN ou outro túnel seguro de confiança (não exponha porta 8022 na internet)
 - Considere usar chaves SSH em vez de senhas para maior segurança

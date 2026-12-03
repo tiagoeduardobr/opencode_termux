@@ -15,23 +15,25 @@ excluir a DB — este documento garante que o contexto da sessão não se perca.
 > **⚠️ Snapshot histórico — não é o estado corrente.** Os dados abaixo
 > registram o estado no momento da criação deste documento e de suas
 > atualizações pontuais (agosto/2026) e **não são mantidos continuamente**.
-> A versão vigente do OpenCode está em `AGENTS.md` (seção "Melhorias
-> Recentes"), `docs/MULTI_AGENT_ORCHESTRATION.md` (cabeçalho "Versão do
-> sistema") e `docs/SESSION_CONTEXT_20260618.md` (seções de upgrade).
+> A versão vigente do OpenCode está em `AGENTS.md` (seção "Dependências"),
+> `docs/MULTI_AGENT_ORCHESTRATION.md` (cabeçalho "Versão do sistema") e em
+> `.config/opencode/opencode-version.txt`.
 
 - Branch: `main` em commit `3497e95`
 - Sincronizado com `origin/main`
 - Working tree limpo (sem alterações pendentes)
-- OpenCode versão: 1.18.25
+- OpenCode versão: a do snapshot original permanece no histórico do git
+  (`git log -- AI_HANDOVER.md`); a vigente está em `AGENTS.md`
 - Device: Poco X7 Pro, Android 14, MIUI HyperOS, Termux
 
 ## Sessão de 2026-08-14 — Melhoria do Stop Script
 
 ### Problema
 
-O `bin/opencode-web-stop.sh` original matava apenas o PID do proot via PID_FILE.
-Processos órfãos (`run-cloudflare-tunnel.sh`, `opencode web`, `cloudflared`) sobreviviam
-à morte do proot. Processos zumbis `<defunct>` não morriam com `kill` comum.
+O stop script original matava apenas o PID do proot via PID_FILE. Processos
+órfãos (launcher interno e processos filhos do túnel) sobreviviam à morte do
+proot — o SIGTERM no PID do proot NÃO propaga para o launcher interno. Processos
+zumbis `<defunct>` não morriam com `kill` comum.
 
 ### Solução (commit dc4f00a)
 
@@ -43,27 +45,29 @@ Reescrita do stop script (32→140 linhas) com:
    - Fase A: SIGTERM em todos os processos alvo
    - Espera 3×1s (zombie-aware, dedup com `sort -n | uniq`)
    - Fase B: SIGKILL nos sobreviventes
-   - Alvos: `run-cloudflare-tunnel.sh`, processo na porta, `cloudflared tunnel` com porta
-4. **NUNCA** `pkill -f "opencode web"` (risco de matar sessão TUI em outro terminal)
+   - Alvos: processos do túnel e da porta do serviço, identificados por PID file e varredura dentro do proot
+4. **NUNCA** `pkill -f` com padrão amplo de nome do serviço (risco de matar sessão TUI em outro terminal)
 5. Verificação final: zumbis → INFO (reap pelo init), vivos → WARN com `ps`
 6. Cleanup: PID file, notify file, log, `stty sane`, `termux-wake-unlock`
+
+> A metodologia desta sessão foi preservada no stop canônico do OpenCode 2
+> (`bin/opencode-tunnel-stop.sh`) e está registrada no ADR-009.
 
 ### Validação no Device (4 cenários)
 
 1. Stop normal (service rodando)
 2. Reprodução do bug real (`kill -9` do proot, verificando limpeza de órfãos)
 3. Dry run (sem serviço ativo)
-4. Porta customizada (OPENCODE_PORT diferente)
+4. Stop sem PID file (varredura de órfãos roda por padrão)
 
 ## Arquitetura dos Scripts
 
 | Script | Local | Função |
 | -------- | ------- | -------- |
-| `bin/opencode-web.sh` | Host Termux | Manager fire-and-forget: inicia proot com opencode web + cloudflared tunnel |
-| `run-cloudflare-tunnel.sh` | Dentro do proot | Executa `opencode web` + `cloudflared tunnel` + ntfy push |
-| `bin/opencode-web-stop.sh` | Host Termux | **Novo**: mata proot + limpa órfãos/zumbis por padrão |
-| `bin/opencode-tailscale.sh` | Host Termux | Alternativa ao Cloudflare (usa Tailscale) |
-| `bin/opencode-tailscale-stop.sh` | Host Termux | Para Tailscale (pode ter o mesmo problema de órfãos) |
+| `bin/opencode-tunnel.sh` | Host Termux | Manager fire-and-forget: sobe proot + launcher, espera handoffs e notifica |
+| `run-opentunnel.sh` | Dentro do proot | Service mode: `service start` + `pair --remote --yes` + notificação ntfy |
+| `bin/opencode-tunnel-stop.sh` | Host Termux | Stop canônico: `service stop` + limpeza zombie-aware de órfãos |
+| `bin/limpar-opencode.sh` | Host Termux | Limpeza manual do DB/cache do OpenCode (por remoção do arquivo) |
 | `bin/termux-ssh.sh` | Host Termux | Inicia sshd para acesso remoto |
 | `bin/termux-ssh-stop.sh` | Host Termux | Para sshd |
 
@@ -75,10 +79,10 @@ Reescrita do stop script (32→140 linhas) com:
 - **Fire-and-forget**: `disown` + PID file — opencode tem bug onde Ctrl+C não termina (#21505)
 - **`kill -0` + `is_zombie()`**: `kill -0` retorna 0 para zumbis — não é teste suficiente de vida; stop script combina com `is_zombie()`
 - **`stty sane`**: reset de terminal pós-proot (quirk Termux)
-- **`0.0.0.0` crasha no proot**: `opencode web --hostname 0.0.0.0` falha com `getifaddrs`; usar `127.0.0.1`
+- **proot não expõe interfaces de rede**: binds explícitos em todas as interfaces falham dentro do proot (o daemon não consegue enumerar as interfaces do device); o service mode escuta no default (`127.0.0.1`)
 - **`.env` loading**: scripts carregam de `$SCRIPT_DIR` (raiz do repo), não do CWD
 - **`termux-notification-remove` removido**: causava abertura de config de bateria em MIUI/Xiaomi
-- **`pkill -f "opencode web"` NUNCA**: risco de matar sessão TUI em outro terminal
+- **`pkill -f` com padrão amplo de nome NUNCA**: risco de matar sessão TUI em outro terminal
 - **`permission.task`**: funciona via `opencode.json`, NÃO no frontmatter .md dos agentes
 
 ## Decisões Documentadas
@@ -90,138 +94,25 @@ Reescrita do stop script (32→140 linhas) com:
 
 - **DB do OpenCode**: para excluir, `rm ~/.local/share/opencode/opencode.db ~/.local/share/opencode/opencode.db-wal ~/.local/share/opencode/opencode.db-shm`
 - **Recriar contexto do stop script**: plano detalhado `20260814_1142_stop-script-zombies.md` (removido do working tree; histórico no git — `git log -- .opencode/plans/`)
-- **Follow-up conhecido**: `bin/opencode-tailscale-stop.sh` tem o mesmo problema de órfãos (fora de escopo desta sessão)
 - **Testes integrados**: todos validados no device (4 cenários descritos acima)
 
-## Sessão de 2026-07-11 — Integração Tailscale
-
-### Problema
-
-O Cloudflare Quick Tunnel bloqueia SSE (Server-Sent Events), que o OpenCode Web usa
-em `/global/event` para notificações em tempo real. O frontend precisava de refresh
-manual. Tailscale foi escolhido como alternativa — VPN mesh que preserva SSE/WebSocket.
-
-### Implementação (commits 7c048b3 + 49ee73c)
-
-7 arquivos criados/modificados via workflow completo (task-build → code-review → commit):
-
-| Arquivo | Tipo | Descrição |
-| --- | --- | --- |
-| `run-opencode-tailscale.sh` | Novo | Script proot que inicia opencode web e sinaliza prontidão |
-| `bin/opencode-tailscale.sh` | Novo | Wrapper Termux: wake lock, proot, tailscale serve, notificações |
-| `bin/opencode-tailscale-stop.sh` | Novo | Stop script: graceful kill, stty sane, wake-unlock |
-| `docs/tailscale/README.md` | Novo | Documentação completa (235 linhas) |
-| `shell/aliases.sh` | Modificado | Adicionados aliases `opencode_tailscale` / `opencode_tailscale_stop` |
-| `scripts/setup.sh` | Modificado | Seção 4 opcional para Tailscale |
-| `.env.example` | Modificado | Variável `TAILSCALE_SERVE_HTTP=true` |
-| `AGENTS.md` | Modificado | Estrutura, scripts, comandos e referências Tailscale |
-
-### Descoberta Crítica: Tailscale NÃO funciona dentro do proot
-
-O daemon `tailscaled` precisa de permissões de netlink que o proot não fornece:
-
-```text
-netmon.New: route ip+net: netlinkrib: permission denied
-```
-
-Mesmo com `--tun=userspace-networking`, o erro persiste. **Tailscale só funciona no host (Termux).**
-
-### Solução: Compilar Tailscale do fonte no Termux
-
-Os binários pré-compilados de `pkgs.tailscale.com` não funcionam no Termux (Bionic libc).
-A solução é compilar do fonte:
-
-```bash
-# Fora do proot, no Termux
-pkg install golang -y
-cd "$HOME"
-git clone https://github.com/tailscale/tailscale --depth=1
-cd tailscale
-go install tailscale.com/cmd/tailscale{,d}
-```
-
-Aliases para `~/.bashrc`:
-
-```bash
-export PATH="$HOME/go/bin:$PATH"
-alias tailscaled='tailscaled --tun=userspace-networking --socks5-server=localhost:1055 --outbound-http-proxy-listen=localhost:1055 --socket $PREFIX/var/run/tailscaled.sock --statedir $HOME/.config/tailscale/'
-alias tailscale='tailscale --socket $PREFIX/var/run/tailscaled.sock'
-```
-
-Iniciar:
-
-```bash
-mkdir -p $HOME/.config/tailscale $PREFIX/var/run
-tailscaled &
-tailscale up
-```
-
-> **Fonte**: github.com/termux/termux-packages/issues/10166
-> **Nota**: Em alguns dispositivos pode continuar dando `netlinkrib` mesmo compilado do fonte.
-
-### Estado Atual
-
-- Código commitado em `main` (commits `7c048b3` + `49ee73c`)
-- Scripts criados e funcionais (documentados em `docs/tailscale/README.md`)
-- Tailscale **ainda não instalado no device** — instruções de instalação corretas acima
-- Documentação em `docs/tailscale/README.md` ainda usa `pkg install tailscale` (INCORRETO — precisa ser atualizado com as instruções corretas de compilação)
-- `bin/opencode-tailscale-stop.sh` usa `tailscale serve --remove` (corrigido na segunda revisão)
-
-### Pendências
-
-1. **Atualizar `docs/tailscale/README.md`** — substituir `pkg install tailscale` pelas instruções corretas de compilação
-2. **Testar Tailscale no device** — compilar do fonte e verificar se funciona
-3. **Testar `tailscale serve`** — verificar se consegue expor porta 4096 na rede Tailscale
-4. **Se `netlinkrib` persistir** — considerar alternativa: localhost.run (SSH tunnel gratuito)
-
-## Sessão de 2026-08-17 — Upgrades Sequenciais do OpenCode (1.18.2 → 1.18.25)
+## Sessão de 2026-08-17 — Upgrades Sequenciais do OpenCode (histórico no git)
 
 ### Resumo
 
-Cadeia de upgrades do OpenCode (CLI + plugin) de 1.18.3 até 1.18.25, realizados
-ao longo de múltiplas sessões. Cada upgrade seguiu o mesmo pipeline:
-branch → npm install → plugin bump + docs → commit → merge direto (fast-forward).
+Cadeia de upgrades do OpenCode (CLI + plugin) realizados ao longo de múltiplas
+sessões, cada um seguindo o mesmo pipeline: branch → npm install →
+plugin bump + docs → commit → merge direto (fast-forward). A tabela de commits e versões
+desse período permanece no histórico do git (`git log -- AI_HANDOVER.md`); com
+o cutover para o OpenCode 2 (service mode), a fonte da versão vigente passou a
+ser `.config/opencode/opencode-version.txt`.
 
-### Commits de Upgrade (em ordem cronológica)
-
-| Commit | Versão | Data | Destaque |
-| -------- | -------- | ------ | ---------- |
-| `84e3547` | 1.18.3 | ~Jul 16 | Desktop bugfixes, subagent picker |
-| `ec40e00` | 1.18.4 | ~Jul 20 | Desktop v2 layout, subagentes aninhados, GPT-5.6 Azure |
-| `072dcea` | 1.18.5 | ~Jul 24 | Fix Claude adaptive thinking, Mistral reasoning |
-| `65b296a` | 1.18.10 | ~Jul 28 | MCP OAuth/reconnect, legacy MCP compat |
-| `57db19e` | 1.18.11 | ~Aug 1 | Fix MCP SSE reconnect loops, provider reasoning |
-| `f391510` | 1.18.13 | ~Aug 4 | TUI PR context, desktop RTL/i18n |
-| `d9f52d4` | 1.18.15 | ~Aug 7 | xAI device-code flow, retry caps |
-| `834e3ca` | 1.18.18 | Aug 13 | Config parsing robusto, retry caps, fix Kimi/xAI |
-| `d04a640` | 1.18.21 | Aug 24 | subagent failures resumíveis (task_id), retry network errors, Vertex AI REP routing |
-| `0ef9e23` | 1.18.25 | Aug 28 | fix Azure auth (CLI sign-in sem Bun), fix Bedrock reasoning cache, Azure Entra ID sign-in, V1 lê config V2 |
-
-### Versões Puladas (com justificativa)
-
-- **1.18.6–1.18.9**: patches de core/desktop, sem impacto no workflow → saltou para 1.18.10
-- **1.18.12**: Azure GPT-5.5+ reasoning fix → saltou para 1.18.13 (junto com desktop i18n)
-- **1.18.14**: xAI device-code flow → saltou para 1.18.15 (retry caps)
-- **1.18.19–1.18.20**: AI Gateway passthroughs + subagent failures resumíveis (task_id) → saltou para 1.18.21
-- **1.18.22–1.18.24**: fixes de providers/AI Gateway/Azure → saltou para 1.18.25 (junto com Azure Entra ID)
-
-### Arquivos Modificados por Upgrade
-
-Cada upgrade tocou os mesmos 6 arquivos:
-
-1. `opencode` CLI global (`npm install -g opencode-linux-arm64@X.Y.Z --force`)
-2. `.config/opencode/package.json` (plugin `^old` → `^new`)
-3. `.config/opencode/package-lock.json` (via `npm install`)
-4. `AGENTS.md` (nova linha em "Melhorias Recentes")
-5. `docs/MULTI_AGENT_ORCHESTRATION.md` (linha 4 — versão do sistema)
-6. `docs/SESSION_CONTEXT_20260618.md` (nova seção por upgrade)
-
-### Decisões de Workflow
+### Decisões de Workflow (vigentes)
 
 - **Merge direto sempre**: usuário nunca quer PRs — merges são fast-forward
 - **Pattern de upgrade**: branch `feature/upgrade-opencode-X-Y-Z` → npm install → dev edita → git-commit commit + merge + delete branch
 - **Permission.task**: não funciona em frontmatter .md (parser ignora); usar `opencode.json` (documentado em 9.6.3 de MULTI_AGENT_ORCHESTRATION.md)
-- **subagent_depth=0**: subagentes isolados por padrão no OpenCode 1.18.2+
+- **subagent_depth=0**: subagentes isolados por padrão (OpenCode 2)
 
 ## Sessão de 2026-08-17 — Ajustes de Coerência Documental e Agentes
 
@@ -233,7 +124,7 @@ Correção de inconsistências documentais e ajustes nos agentes do sistema mult
 
 | Commit | Descrição |
 | -------- | ----------- |
-| `19676cf` | 23 inconsistências corrigidas em 5 arquivos (AGENTS.md, MULTI_AGENT_ORCHESTRATION.md, SESSION_CONTEXT, README.md, ADR-005) |
+| `19676cf` | 23 inconsistências corrigidas em 5 arquivos (AGENTS.md, MULTI_AGENT_ORCHESTRATION.md, doc de contexto da sessão — excluída, histórico no git —, README.md, ADR-005) |
 | `ba0df7f` | MULTI_AGENT_ORCHESTRATION.md: skill count 49→50, nova seção 4.5 "Como Adicionar Skills a um Projeto" |
 | `a83ec74` | task-planner.md: detecção obrigatória de skills por tecnologia (17 stacks mapeadas) |
 | `3497e95` | dev.md: regra explícita "NUNCA sugerir commit" — task-build controla momento |
@@ -245,7 +136,7 @@ Correção de inconsistências documentais e ajustes nos agentes do sistema mult
 - ADR-005: plan-reviewer invocado via code-review, timeouts corrigidos
 - MULTI_AGENT_ORCHESTRATION.md seção 2.1: plan-reviewer, code review, revisão consolidada
 - AGENTS.md: steps 0-8, melhorias atualizadas, referências quebradas corrigidas
-- SESSION_CONTEXT: data 10/07/2026, 7 mudanças documentadas
+- Doc de contexto da sessão (excluída; histórico no git): data 10/07/2026, 7 mudanças documentadas
 - README.md: 50 skills, plan-reviewer, code review, aritmética corrigida
 
 #### task-planner.md — Skills por Tecnologia (a83ec74)
@@ -283,12 +174,6 @@ Adicionada seção `### Commit` nas Regras do dev.md:
 - NUNCA mencionar "pronto para commit" ou "commitar agora"
 - Retornar apenas "Pronto para review" ou "Precisa de ajustes"
 ```
-
-### Pendências Conhecidas
-
-1. `bin/opencode-tailscale-stop.sh` tem o mesmo problema de órfãos (fora de escopo)
-2. Tailscale ainda não instalado no device (instruções em `docs/tailscale/README.md`)
-3. `docs/tailscale/README.md` ainda usa `pkg install tailscale` (INCORRETO — precisa compilar do fonte)
 
 ## Sessão de 2026-08-17 — SSH/SFTP Access para Termux
 

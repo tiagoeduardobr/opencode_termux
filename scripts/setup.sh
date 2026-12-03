@@ -54,33 +54,38 @@ fi
 
 echo ""
 
-# ── 4. Tailscale (opcional) ──────────────────────────────────────────────
-echo ""
-echo "[INFO] Verificando Tailscale..."
+# ── 4. OpenCode V2 — versão @latest e config global ──────────────────────
+# O path da config precisa ser ABSOLUTO: o daemon do service mode faz
+# process.chdir($HOME) e nunca descobriria um path relativo ou com ~.
+OPENCODE_CONFIG="$CONFIG_TARGET/opencode.jsonc"
+VERSION_FILE="$CONFIG_TARGET/opencode-version.txt"
 
-if command -v tailscale >/dev/null 2>&1; then
-    echo "[OK] Tailscale ja instalado"
-    if tailscale status >/dev/null 2>&1; then
-        echo "[OK] Tailscale ja configurado e autenticado"
-    else
-        echo ""
-        echo "  ⚠️  Tailscale instalado mas nao autenticado."
-        echo "     Execute: tailscale up"
-        echo "     (ou no Termux: pkg install tailscale && tailscale up)"
-    fi
-else
-    echo ""
-    echo "  Tailscale nao encontrado. Instalacao opcional:"
-    echo ""
-    echo "  Para instalar Tailscale no Termux:"
-    echo "    pkg install tailscale"
-    echo "    tailscale up    # autenticar no navegador"
-    echo ""
-    echo "  Apos instalado, use os comandos:"
-    echo "    opencode_tailscale          # iniciar OpenCode via Tailscale"
-    echo "    opencode_tailscale_stop     # parar servico"
-    echo ""
+V2_VERSION=""
+# Resolução real do canal @latest no registry (o valor deriva com o tempo —
+# nunca congelar um literal; o setup registra o que resolveu na execução).
+if command -v npm >/dev/null 2>&1; then
+    V2_VERSION="$(npm view @opencode/cli@latest version 2>/dev/null \
+        | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
 fi
+# Fallback: canal @latest já instalado no device (wrapper opencode2-latest).
+if [ -z "$V2_VERSION" ] && command -v opencode2-latest >/dev/null 2>&1; then
+    V2_VERSION="$(opencode2-latest --version 2>/dev/null \
+        | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
+fi
+
+if [ -n "$V2_VERSION" ]; then
+    # Garante que o diretório da config global existe (repos sintéticos de
+    # teste podem não tê-lo; idempotente — sem || true: sob set -euo pipefail
+    # um fracasso real de FS deve abortar).
+    mkdir -p "$CONFIG_TARGET"
+    printf '%s\n' "$V2_VERSION" > "$VERSION_FILE"
+    echo "[OK] OpenCode V2 (canal @latest): $V2_VERSION"
+    echo "[OK] Versao auditavel gravada em $VERSION_FILE"
+else
+    echo "[WARN] Nao foi possivel resolver a versao @latest do OpenCode V2 — $VERSION_FILE nao gravado"
+    echo "       O binario V2 (ex.: opencode2-latest) e instalado manualmente no device."
+fi
+echo "[INFO] Config global V2: $OPENCODE_CONFIG"
 echo ""
 
 # ── 5. Pre-commit hook (barreira de segredos) ──────────────────────────────
@@ -145,7 +150,3 @@ echo "  1. source shell/aliases.sh  (ou recarregue o .bashrc)"
 echo "  2. cp .env.example .env  (e edite se necessario)"
 echo "  3. Reinicie o opencode para aplicar as mudancas"
 echo ""
-
-if command -v opencode &>/dev/null; then
-    echo "Versao opencode detectada: $(opencode --version 2>/dev/null || echo '?')"
-fi

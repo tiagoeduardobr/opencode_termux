@@ -9,14 +9,13 @@
 # --shared-tmp`) e o cleanup dos artefatos COMPARTILHADOS (service.json,
 # handoffs, PID file) roda aqui no Termux.
 #
-# MEDIDO na sessao da T15 (ainda nao registrado em
-# docs/opencode-v2-facts-20261109.md — pendente de registro): o SIGTERM no PID do
-# proot NAO propaga para o launcher interno — por isso o stop nao pode
-# confiar SO em matar o PID do proot: ele precisa de `service stop` +
-# varredura de residuais + (se ainda existir) do launcher interno.
+# MEDIDO na sessao da T15: o SIGTERM no PID do proot NAO propaga para o
+# launcher interno — por isso o stop nao pode confiar SO em matar o PID do
+# proot: ele precisa de `service stop` + varredura de residuais + (se ainda
+# existir) do launcher interno.
 #
 # REGRA DE OURO (ADR-009): o `opencode` do Termux e filho do TUI — nunca
-# identificar por string generica e nunca usar `pkill -f "opencode web"`.
+# identificar por string generica e nunca usar `pkill -f` executavel.
 set -uo pipefail
 umask 077
 
@@ -27,9 +26,8 @@ if [ -f "$SCRIPT_DIR/.env" ]; then
     set -a; source "$SCRIPT_DIR/.env"; set +a
 fi
 
-# Binario do V2. Antes do cutover (T24) o `opencode` ainda e o V1 1.19.3, que
-# NAO possui o subcomando `service` — por isso o default e `opencode2-latest`.
-# Apos o cutover o default passa a ser `opencode`.
+# Binario do V2 usado pela parada canonica (`service stop`): o default e
+# `opencode2-latest` e pode ser sobrescrito via OPENCODE_BIN.
 OPENCODE_BIN="${OPENCODE_BIN:-opencode2-latest}"
 
 # Handoffs e PID file vivem no $PREFIX/tmp do Termux (dentro do proot, /tmp e
@@ -132,14 +130,12 @@ kv() {
 # canonica e a varredura de residuais precisam rodar no MESMO ambiente em que
 # o daemon foi iniciado (o launcher T14).
 #
-# PADRAO RESTRITO AO V2 (pre-cutover): o cmdline canonico do daemon e
+# PADRAO RESTRITO AO V2: o cmdline canonico do daemon e
 # `/.l2s/.l2s.opencode0001.0002 serve --service` — ele NAO casa com
 # `opencode serve` nem com `opencode2`, entao um grep por esses nomes
-# reportaria 0 falsos e deixaria o servico vivo. O padrao AMPLO
-# ("+[o]pencode serve|[o]pencode web") e SO para contagem e SO pos-cutover
-# (ate a T24 o V1 `opencode web` esta EM PRODUCAO na 4096 e contaria como
-# residual). A identificacao do processo do V1 e feita por PID file / caminho
-# do binario, nunca por string generica.
+# reportaria 0 falsos e deixaria o servico vivo. A identificacao de
+# processos fora do V2 e feita por PID file / caminho do binario,
+# nunca por string generica.
 INNER_PAYLOAD='
 set -uo pipefail
 PAYLOAD_MARKER="__OPENCODE_TUNNEL_STOP__"

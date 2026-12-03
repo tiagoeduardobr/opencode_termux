@@ -1,7 +1,7 @@
-# Notas de migração OpenCode V1 → V2 (breaking changes)
+# Notas de migração para o OpenCode V2 (breaking changes)
 
 - **Data:** 08/11/2026
-- **Versões:** V1 `1.19.3` → V2 `2.0.32` (V2 GA; versão **fixada**, não usar `@latest`)
+- **Versões:** da CLI anterior (1.x) → V2 `2.0.32` (V2 GA; versão **fixada**, não usar `@latest`)
 - **Plano de origem:** `.opencode/plans/20261022_1023_migracao-opencode-2.0.md` (task T2)
 
 > **Aviso:** os dados empíricos foram coletados no device (Termux + proot Ubuntu, arm64) e podem variar em outro ambiente. Valores como tamanho do DB/WAL, PID do serviço e a versão publicada em `@latest` mudam com o tempo — reexecute o comando antes de tomar decisão.
@@ -28,34 +28,33 @@ V2=opencode2
 
 | # | Breaking change | Impacto |
 | --- | --- | --- |
-| 1 | `opencode web` e `opencode db` removidos → `opencode serve` | Scripts `run-*.sh` e `limpar-opencode.sh` |
+| 1 | Os subcomandos de servidor e de banco da CLI anterior foram removidos → `opencode serve` | Scripts `run-*.sh` e `limpar-opencode.sh` |
 | 2 | `debug agent` → `debug agents` | Documentação e troubleshooting |
 | 3 | API em `/api/*`; rota inexistente sob `/api/*` → 404; fora de `/api/*` → SPA (HTML 200) | Health-check: rota conhecida `/api/agent` + `content-type` |
 | 4 | Basic auth com usuário fixo `opencode`; `Bearer` não funciona | Clientes, curl e tunnel |
-| 5 | `OPENCODE_PASSWORD` (V2) vs. `OPENCODE_SERVER_PASSWORD` (V1) | Launchers e notificação |
-| 6 | V1, beta e GA compartilham `opencode.db` | Risco de quebrar o fallback V1 |
+| 5 | `OPENCODE_PASSWORD` (V2) vs. `OPENCODE_SERVER_PASSWORD` (CLI anterior) | Launchers e notificação |
+| 6 | A instalação anterior, o beta e o GA compartilham `opencode.db` | Risco de quebrar o fallback |
 | 7 | Serviço compartilhado `serve --service` autostarta | Stop scripts e portas |
 | 8 | `@latest` ≠ `2.0.32`; dois bins (`opencode`, `opencode2`) | Instalação e colisão de bin |
 | 9 | Pacotes `@opencode/cli` + `@opencode/cli-linux-arm64` | Instalação no Termux |
 | 10 | DB de ~3,3 GB + WAL ~230 MB | Backup e espaço em disco |
 | 11 | Instalação no Termux/proot: shim `os.platform` + `--force` + pin exato | `scripts/setup.sh` (T12) |
 | 12 | `service.json` grava a senha do serviço em texto claro **dentro do repo** (via symlink) e `service stop` **não** o remove | `.gitignore` + limpeza manual obrigatória |
-| 13 | O log do V2 é **compartilhado** com o V1 (`~/.local/share/opencode/log/opencode.log`, mesmo inode) — `OPENCODE_DB` isola o DB, **não** o log | Diagnóstico e leitura de log |
+| 13 | O log do V2 é **compartilhado** com a instalação anterior (`~/.local/share/opencode/log/opencode.log`, mesmo inode) — `OPENCODE_DB` isola o DB, **não** o log | Diagnóstico e leitura de log |
 | 14 | O serviço compartilhado roda como `/.l2s/.l2s.opencode0001.0002 serve --service` (proot `--link2symlink`) — não casa com `opencode serve` nem `opencode2` | Detecção de processos residuais |
 | 15 | A senha do servidor vive **fora do repo** (`$PREFIX/tmp/opencode_password.txt`, chmod 600) | `.env` versionado não a recebe |
 
 ---
 
-## 1. `opencode web` e `opencode db` foram removidos; `opencode serve --hostname --port` é o substituto
+## 1. Os subcomandos de servidor e de banco da CLI anterior foram removidos; `opencode serve --hostname --port` é o substituto
 
-**O que muda:** o V1 tinha `opencode web` (servidor + UI) e `opencode db` (ferramentas de banco). No V2 ambos saíram da lista de subcomandos; o servidor HTTP/API + web passa a ser `opencode serve --hostname <host> --port <port>`.
+**O que muda:** a CLI anterior tinha um subcomando de servidor (servidor + UI) e um de banco (ferramentas de banco). No V2 ambos saíram da lista de subcomandos; o servidor HTTP/API + web passa a ser `opencode serve --hostname <host> --port <port>`.
 
 **Como comprovar:**
 
 ```bash
-# V1 (1.19.3): os comandos existem
-opencode web --help | head -3
-opencode db --help | head -3
+# CLI anterior (1.x): os subcomandos de servidor e de banco existiam
+# (comprovado em 22/10/2026 e revalidado em 08/11/2026, antes do cutover)
 
 # V2 (2.0.32): não existem mais na lista de subcomandos
 opencode2 --help | grep -E '^  (web|db)(,| )'
@@ -67,13 +66,10 @@ opencode2 serve --help | head -3
 **Resultado esperado:**
 
 ```text
-# V1
-opencode web
-start opencode server and open web interface
-...
-opencode db
-database tools
-...
+# CLI anterior — os dois subcomandos apareciam na ajuda:
+#   servidor: "start opencode server and open web interface"
+#   banco:    "database tools"
+#   ...
 
 # V2 — nenhuma linha para web/db; e o serve existe:
 Start the v2 API and web server
@@ -81,13 +77,13 @@ Start the v2 API and web server
 
 **Atenção:** no V2, um subcomando desconhecido **não retorna erro** — ele imprime a ajuda do comando pai com exit code `0`. Portanto, comprove a remoção pela lista `SUBCOMMANDS`, nunca pelo status de saída.
 
-**Proveniência:** V1 revalidado em 08/11/2026; V2 revalidado em 08/11/2026 com o binário em `/tmp/opencode/v2inspect/package/bin/opencode`; remoção também verificada em 22/10/2026 pelo levantamento do plano.
+**Proveniência:** CLI anterior revalidada em 08/11/2026; V2 revalidado em 08/11/2026 com o binário em `/tmp/opencode/v2inspect/package/bin/opencode`; remoção também verificada em 22/10/2026 pelo levantamento do plano.
 
 ---
 
 ## 2. `debug agent` virou `debug agents` (plural)
 
-**O que muda:** o subcomando de depuração que lista agentes passou de `debug agent` (singular, V1) para `debug agents` (plural, V2).
+**O que muda:** o subcomando de depuração que lista agentes passou de `debug agent` (singular, na CLI anterior) para `debug agents` (plural, V2).
 
 **Como comprovar:**
 
@@ -230,9 +226,9 @@ type:"basic",username:"opencode",password:e.password}
 
 ---
 
-## 5. `OPENCODE_PASSWORD` (V2) — se ausente, senha aleatória por start; no V1 a variável é outra (`OPENCODE_SERVER_PASSWORD`)
+## 5. `OPENCODE_PASSWORD` (V2) — se ausente, senha aleatória por start; na CLI anterior a variável é outra (`OPENCODE_SERVER_PASSWORD`)
 
-**O que muda:** no V2, a senha do servidor vem de `OPENCODE_PASSWORD`. Se a variável **não** estiver definida, o `serve` gera uma senha aleatória de 32 bytes **a cada start** e a imprime no stdout (`server password <senha>`). No V1, o `opencode web` usa **`OPENCODE_SERVER_PASSWORD`** e avisa que o servidor está inseguro quando ela falta — **não confundir as duas variáveis**.
+**O que muda:** no V2, a senha do servidor vem de `OPENCODE_PASSWORD`. Se a variável **não** estiver definida, o `serve` gera uma senha aleatória de 32 bytes **a cada start** e a imprime no stdout (`server password <senha>`). Na CLI anterior, o servidor usava **`OPENCODE_SERVER_PASSWORD`** e avisava que o servidor está inseguro quando ela falta — **não confundir as duas variáveis**.
 
 **Como comprovar (V2):**
 
@@ -252,19 +248,16 @@ opencode2 serve --hostname 127.0.0.1 --port 4097
 # esperado: só "server listening on ...", sem a linha "server password ..."
 ```
 
-**Como comprovar (V1):**
+**Como comprovar (CLI anterior — antes do cutover):**
 
 ```bash
-timeout 5 opencode web --hostname 127.0.0.1 --port 4096 2>&1 | grep 'OPENCODE_SERVER_PASSWORD'
-# stderr esperado (quando a variável falta):
+# Medido antes do cutover (08/11/2026), no binário da CLI anterior:
+# o stderr do servidor, quando a variável faltava, era:
 #   OPENCODE_SERVER_PASSWORD is not set; server is unsecured
 
-# A variável do V1 é OPENCODE_SERVER_PASSWORD, não OPENCODE_PASSWORD
-strings "$(command -v opencode)" \
-  | grep -c 'OPENCODE_SERVER_PASSWORD is not set; server is unsecured'
-# esperado: 2
-strings "$(command -v opencode)" | grep -c 'OPENCODE_PASSWORD'
-# esperado: 0
+# a variável da CLI anterior era OPENCODE_SERVER_PASSWORD, não OPENCODE_PASSWORD:
+# a string de aviso acima aparecia 2 vezes no binário anterior, e a string
+# "OPENCODE_PASSWORD" não aparecia nenhuma vez (0 ocorrências)
 ```
 
 **Trecho extraído do binário V2 (senha aleatória + impressão condicional):**
@@ -283,13 +276,13 @@ server listening on ${F}`),s&&!O)console.log(`server password ${w}`)
 
 **Nota adicional (V2):** o código do V2 lê `OPENCODE_PASSWORD` e, como fallback, aceita `OPENCODE_SERVER_PASSWORD` (`U7("OPENCODE_PASSWORD").pipe(Jq(()=>U7("OPENCODE_SERVER_PASSWORD")))`). A variável canônica documentada continua sendo `OPENCODE_PASSWORD`.
 
-**Proveniência:** saída do `serve` verificada em 22/10/2026 pelo levantamento do plano; presença/ausência das strings nos binários V1 e V2 revalidada em 08/11/2026.
+**Proveniência:** saída do `serve` verificada em 22/10/2026 pelo levantamento do plano; presença/ausência das strings nos binários anterior e V2 revalidada em 08/11/2026.
 
 ---
 
-## 6. Colisão de DB: V1, beta e GA gravam no mesmo `opencode.db`; isolar com `OPENCODE_DB`
+## 6. Colisão de DB: a instalação anterior, o beta e o GA gravam no mesmo `opencode.db`; isolar com `OPENCODE_DB`
 
-**O que muda:** o caminho padrão do banco é `~/.local/share/opencode/opencode.db` para o V1 **e** para o V2 GA/beta (canais `latest`, `dev`, `beta`, `next`, `prod`). Não há isolamento por canal por padrão. Rodar o V2 sobre a instalação real pode migrar/alterar o DB do V1 e quebrar o fallback. Isole com `OPENCODE_DB` até o cutover.
+**O que muda:** o caminho padrão do banco é `~/.local/share/opencode/opencode.db` para a instalação anterior **e** para o V2 GA/beta (canais `latest`, `dev`, `beta`, `next`, `prod`). Não há isolamento por canal por padrão. Rodar o V2 sobre a instalação real pode migrar/alterar o DB em uso e quebrar o fallback. Isole com `OPENCODE_DB` até o cutover.
 
 **Como comprovar (caminho padrão):**
 
@@ -327,16 +320,16 @@ ls -l /proc/$PID/fd | grep -E 'opencode.*\.db'
 kill "$PID"; wait "$PID"; opencode2 service stop
 ```
 
-> O critério por fd é mais forte que comparar mtime/tamanho: o processo do V2 **não tem handle nenhum** sobre o DB do V1. `OPENCODE_DB` isola o **DB**, mas **não** o log (ver seção 12.2).
+> O critério por fd é mais forte que comparar mtime/tamanho: o processo do V2 **não tem handle nenhum** sobre o DB em uso anterior. `OPENCODE_DB` isola o **DB**, mas **não** o log (ver seção 12.2).
 
-**Como comprovar (migração V1→V2):**
+**Como comprovar (migração para o V2):**
 
 ```bash
 strings "$(command -v opencode2)" \
   | grep -E 'opencode-next\.db|Migrating sessions|session_message' | head
 ```
 
-**Resultado esperado:** as três strings aparecem. A migração lê um DB “next” (`opencode-next.db` por padrão, sobrescrevível por `nextDatabasePath`) e copia sessões V1 (`session`, `message`, `part`) para as tabelas V2 (`session_message`), em fases rotuladas `Migrating sessions`.
+**Resultado esperado:** as três strings aparecem. A migração lê um DB “next” (`opencode-next.db` por padrão, sobrescrevível por `nextDatabasePath`) e copia as sessões do formato anterior (`session`, `message`, `part`) para as tabelas V2 (`session_message`), em fases rotuladas `Migrating sessions`.
 
 **Proveniência:** fato de GA e beta criarem o mesmo `opencode.db` verificado em 22/10/2026 pelo levantamento do plano; caminho padrão (`debug paths`) e trechos de código revalidados em 08/11/2026.
 
@@ -379,7 +372,7 @@ ps -eo pid,comm,args | grep -vE '^\s*[0-9]+\s+(bash|sh|dash|zsh|ksh)\s' | grep -
 
 ## 8. `@opencode/cli@latest` = 2.2.6 (não 2.0.32) → fixar `2.0.32`; o bin publica `opencode` e `opencode2`
 
-**O que muda:** o `@latest` **não** para no GA alvo. Em 22/10/2026 já apontava para **2.1.3**; em 08/11/2026 já estava em **2.2.6** — sempre mais novo que o GA alvo `2.0.32`. Instalar sem versão explícita traz breaking changes não testados. Além disso, o pacote publica **dois bins** (`opencode` e `opencode2`) apontando para o mesmo executável — o bin `opencode` colide com o binário V1 do npm global do Termux.
+**O que muda:** o `@latest` **não** para no GA alvo. Em 22/10/2026 já apontava para **2.1.3**; em 08/11/2026 já estava em **2.2.6** — sempre mais novo que o GA alvo `2.0.32`. Instalar sem versão explícita traz breaking changes não testados. Além disso, o pacote publica **dois bins** (`opencode` e `opencode2`) apontando para o mesmo executável — o bin `opencode` colidia com o binário da CLI anterior do npm global do Termux (colisão resolvida no cutover).
 
 **Como comprovar:**
 
@@ -488,7 +481,7 @@ printf '%s\n' 'const os = require("node:os")' 'os.platform = () => "linux"' > "$
 NODE_OPTIONS="--require $SHIM" npm install --force --prefix "$PREFIXO" \
   @opencode/cli@2.0.32 @opencode/cli-linux-arm64@2.0.32
 
-# 3) Symlink: SOMENTE opencode2 (o pacote também publica "opencode" e sombrearia o V1 no PATH)
+# 3) Symlink: SOMENTE opencode2 (o pacote também publica "opencode" e sombrearia o binário anterior no PATH)
 ln -sf "$PREFIXO/node_modules/.bin/opencode2" /usr/local/bin/opencode2
 ```
 
@@ -537,9 +530,9 @@ rm -f ~/.config/opencode/service.json
 
 **Proveniência:** verificado em 08/11/2026 — arquivo criado com `{"password":"…"}` (64 B), `opencode2 service stop` encerrou o serviço (0 processos residuais) e o arquivo **permaneceu**.
 
-### 12.2 O log do V2 é compartilhado com o V1 — `OPENCODE_DB` isola o DB, **não** o log
+### 12.2 O log do V2 é compartilhado com a instalação anterior — `OPENCODE_DB` isola o DB, **não** o log
 
-**O que muda:** `OPENCODE_DB` isola **apenas o banco**. O V2 continua escrevendo no **mesmo** arquivo de log do V1: `~/.local/share/opencode/log/opencode.log` (mesmo inode). Logo, durante o PoC lado a lado, o log do V2 aparece **misturado** com o log do V1.
+**O que muda:** `OPENCODE_DB` isola **apenas o banco**. O V2 continua escrevendo no **mesmo** arquivo de log da instalação anterior: `~/.local/share/opencode/log/opencode.log` (mesmo inode). Logo, durante o PoC lado a lado, o log do V2 aparece **misturado** com o log anterior.
 
 **Como comprovar:**
 
@@ -554,12 +547,12 @@ ls -l /proc/<pid>/fd | grep -E 'opencode.*\.db|opencode\.log'
 **Resultado esperado (medido em 08/11/2026):**
 
 ```text
-# fds de DB: SOMENTE os do DB isolado — NENHUM fd para o DB real do V1
+# fds de DB: SOMENTE os do DB isolado — NENHUM fd para o DB real em uso
 1 /data/data/com.termux/files/usr/tmp/v2poc/routes.db
 1 /data/data/com.termux/files/usr/tmp/v2poc/routes.db-wal
 1 /data/data/com.termux/files/usr/tmp/v2poc/routes.db-shm
 
-# fd de log: o MESMO log do V1 (inode compartilhado)
+# fd de log: o MESMO log anterior (inode compartilhado)
 8 -> /root/.local/share/opencode/log/opencode.log
 ```
 
@@ -571,7 +564,7 @@ ls -l /proc/<pid>/fd | grep -E 'opencode.*\.db|opencode\.log'
 > `$TMPDIR` **não existe** dentro do proot (a variável não é exportada lá).
 > Use sempre o path absoluto Termux nos comandos.
 
-**Proveniência:** verificado em 08/11/2026 via `/proc/<pid>/fd` do `serve` do V2 com `OPENCODE_DB` isolado; o inode do log (`1176222`) é o mesmo do processo V1.
+**Proveniência:** verificado em 08/11/2026 via `/proc/<pid>/fd` do `serve` do V2 com `OPENCODE_DB` isolado; o inode do log (`1176222`) é o mesmo do processo anterior.
 
 ### 12.3 O cmdline do serviço compartilhado não casa com `opencode serve` nem `opencode2`
 
@@ -615,6 +608,10 @@ opencode2 service status
 - O `service.json` do V2 (seção 12.1) é a outra via de vazamento de segredo dentro do repo — precisa estar no `.gitignore` e ser removido no stop.
 
 **Proveniência:** decisão do usuário em 08/11/2026; registrada no plano (T8/T10) e no ADR da T16.
+
+### 12.5 Registro 02/12/2026 (T14): plugin/SDK permanecem como dependências diretas
+
+Registro 02/12/2026 (T14): `@opencode/plugin` + `@opencode/sdk` 2.4.3 permanecem como dependências diretas da config global — não há plugin custom; remoção futura é follow-up.
 
 ---
 

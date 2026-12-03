@@ -47,5 +47,5 @@ Instalar 10 skills do repositório upstream `synapse-ai-hub/opencode-skills`, qu
 
 ## Related
 
-- [SESSION_CONTEXT_20260618.md](../SESSION_CONTEXT_20260618.md) — Contexto da sessão de criação
+- Contexto da sessão de criação — no histórico do git
 - [MULTI_AGENT_ORCHESTRATION.md](../MULTI_AGENT_ORCHESTRATION.md) — Orquestração de agentes que utilizam as skills

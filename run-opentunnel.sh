@@ -21,8 +21,8 @@ umask 077
 # Configuracao
 # ---------------------------------------------------------------------------
 
-# Binario do V2. Antes do cutover (T24) o `opencode` ainda e o V1 1.19.3, que
-# nao possui o subcomando `service` — por isso o default e `opencode2-latest`.
+# Binario do V2: o default e o canal `latest` (`opencode2-latest`), que possui
+# o subcomando `service` exigido pelo service mode deste launcher.
 OPENCODE_BIN="${OPENCODE_BIN:-opencode2-latest}"
 
 # Raiz do repo (path absoluto). O launcher vive na raiz do repo.
@@ -30,12 +30,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # O daemon do service mode faz process.chdir($HOME) -> cwd /root -> o
 # opencode.json do projeto NUNCA e descoberto sozinho. OPENCODE_CONFIG precisa
-# de path ABSOLUTO (facts 4.2). Ex.: /root/Projetos/opencode_termux/opencode.json
+# de path ABSOLUTO. Ex.: /root/Projetos/opencode_termux/opencode.json
 OPENCODE_CONFIG="$SCRIPT_DIR/opencode.json"
 
 # Segredo do servidor: gerado e persistido FORA do repo (recuperavel).
 # NUNCA vem do .env, nem de OPENCODE_PASSWORD / OPENCODE_SERVER_PASSWORD
-# (ambos ignorados em service mode — facts 4.4).
+# (ambos ignorados em service mode).
 # O arquivo de saida bruta do `pair` mora aqui tambem (fora do repo, 600).
 SECRET_DIR="${OPENCODE_TUNNEL_SECRET_DIR:-/root/.local/share/opencode-tunnel}"
 SECRET_PASSWORD_FILE="$SECRET_DIR/password"
@@ -56,9 +56,10 @@ SERVICE_CONFIG_FILE="$SECRET_DIR/service-config.json"
 # degrada o MCP `render` em silencio. Nao e removido no cleanup.
 STATUS_FILE="$SECRET_DIR/status.txt"
 
-# DB ISOLADO por invocacao (facts 6.4): sem OPENCODE_DB, o daemon do service
-# mode do V2 resolve `~/.local/share/opencode/opencode.db` — o DB REAL do V1
-# (3,1 GB) — e pode migrar/escrever em producao antes do cutover (T24).
+# DB ISOLADO por invocacao: sem OPENCODE_DB, o daemon do service
+# mode do V2 resolve `~/.local/share/opencode/opencode.db` — o DB padrao
+# compartilhado — e pode migrar/escrever fora do isolamento por invocacao que
+# este launcher garante.
 # O path e isolado por invocacao (nunca exportado no shell/.env do Termux).
 SERVICE_DB="${OPENCODE_TUNNEL_DB:-$SECRET_DIR/opencode.db}"
 
@@ -85,12 +86,12 @@ SERVICE_JSON_FILE="$HOME/.config/opencode/service.json"
 # `git add -A` passaria a versionar o segredo (a chave NUNCA foi commitada:
 # `git log --all -S` vazio).
 #
-# MEDIDO (facts 8.7): as 5 chamadas do launcher (`service set password`,
+# MEDIDO: as 5 chamadas do launcher (`service set password`,
 # `service set env`, `service set remote true`, `service start`,
 # `pair --remote --yes`) NAO reescrevem o config global — o hash ficou
 # INALTERADO em todas (probe com HOME isolado, `~/.config/opencode` como
-# symlink e OPENCODE_CONFIG absoluto). O culpado medido foi a sessao do V1
-# (run=034b6fc9): `edit` + `formatting file=/root/.config/opencode/opencode.jsonc`
+# symlink e OPENCODE_CONFIG absoluto). O culpado medido foi uma sessao
+# interativa (run=034b6fc9): `edit` + `formatting file=/root/.config/opencode/opencode.jsonc`
 # em 2026-11-16T19:27:37.584Z (= mtime 16/11/2026 16:27:37 local).
 #
 # A protecao e FAIL-CLOSED e independe do culpado: o launcher registra o hash
@@ -109,13 +110,11 @@ HANDOFF_PAIR="/tmp/opencode_tunnel_pair.txt"
 HANDOFF_PASSWORD="/tmp/opencode_tunnel_password.txt"
 
 # Origem EXPLICITA do RENDER_API_KEY: o launcher roda dentro do proot, onde o
-# shell do Termux NAO e carregado (facts 7.5).
+# shell do Termux NAO e carregado.
 RENDER_KEY_FILES=("/root/.bashrc" "/root/.profile")
 
-# Porta do service mode: default do canal `latest` = 49374 (facts 4.1).
-# O V1 `opencode web` esta em producao na 4096 — nao pode colidir.
+# Porta do service mode: default do canal `latest` = 49374.
 DEFAULT_SERVICE_PORT="49374"
-V1_WEB_PORT="4096"
 
 # Estado controlado pelo launcher (usado pelo trap).
 STARTED_DAEMON_PID=""
@@ -479,7 +478,7 @@ verify_global_config_integrity() {
 # confiavel, entao o historico nao pode ser apagado. O canal OpenTunnel passa
 # a usar um topic ALEATORIO, persistido fora do repo (600) para ser reutilizado
 # nas execucoes seguintes (idempotencia) e pelo wrapper da T15.
-# O `.env` continua sendo usado pelos OUTROS canais (Cloudflare/Tailscale).
+# O `.env` continua sendo usado por outros fluxos fora deste launcher.
 NTFY_TOPIC_FILE="$SECRET_DIR/ntfy-topic"
 
 # Gera um topic do ntfy ALEATORIO com entropia alta (FIND-005 da 9a revisao).
@@ -578,7 +577,7 @@ PY
 
 # Senha do servidor: gerada uma vez e persistida fora do repo (idempotente).
 # NUNCA vem do .env, nem de OPENCODE_PASSWORD / OPENCODE_SERVER_PASSWORD
-# (ambos ignorados em service mode — facts 4.4).
+# (ambos ignorados em service mode).
 resolve_server_password() {
     local generated=""
     if [ -f "$SECRET_PASSWORD_FILE" ]; then
@@ -717,20 +716,19 @@ check_route_preserved() {
 #
 # POR QUE MESCLAR (FIND-002): o arquivo e MESCLADO, nao reescrito do zero.
 # As chaves que o usuario configurou (`port`, `cors`, `hostname`, `disabled`,
-# `env`) precisam SOBREVIVER: os guards do launcher (o de `disabled` e o de
-# colisao de porta com a 4096 do V1) leem essas chaves DEPOIS deste
-# restore_route — um arquivo reescrito do zero as apagaria, os guards
-# leriam `None` e nunca disparariam (guard inalcancavel).
+# `env`) precisam SOBREVIVER: o guard do launcher de `disabled` le essa chave
+# DEPOIS deste restore_route — um arquivo reescrito do zero a apagaria, o
+# guard leria `None` e nunca dispararia (guard inalcancavel).
 #
-# POR QUE a SENHA (FIND-002): o `service.json` e a UNICA fonte da senha do V2
-# (facts 4.4). Sem ele, um `service start` fora do launcher (autostart apos
+# POR QUE a SENHA (FIND-002): o `service.json` e a UNICA fonte da senha do V2.
+# Sem ele, um `service start` fora do launcher (autostart apos
 # reboot, `service start` manual) sobe o daemon com uma senha NOVA — a senha
 # persistida em $SECRET_DIR/password passa a responder 401, e a senha nova
 # fica em texto claro dentro da arvore do repo (via symlink
 # ~/.config/opencode).
 # Reescrevendo o arquivo com a senha persistida, o V2 sobe com ela
 # ENQUANTO o `service.json` existir — o cleanup o remove, entao um
-# autostart posterior (facts §4.7: `pair`/`debug config` autostartam o
+# autostart posterior (`pair`/`debug config` autostartam o
 # servico) gera uma senha nova e as credenciais entregues em
 # /tmp/opencode_tunnel_password.txt passam a responder 401.
 #
@@ -859,7 +857,7 @@ PY
 # (`service status` bloqueia ate o daemon ficar pronto).
 #
 # PADRAO RESTRITO ao service mode (FIND-008): o cmdline canonico do daemon e
-# `/.l2s/.l2s.opencode0001.0002 serve --service` (facts 4.1). O padrao antigo
+# `/.l2s/.l2s.opencode0001.0002 serve --service`. O padrao antigo
 # (`[o]pencode2 serve`) casava tambem com um servidor STANDALONE
 # (`opencode2 serve --port 4097`) e fazia o launcher concluir "ja ativo".
 service_daemon_running() {
@@ -1028,7 +1026,7 @@ PY
 
 # Redige IN-PLACE os valores de segredo conhecidos, em QUALQUER lugar do log
 # (FIND-002): o mesmo segredo pode aparecer em linhas de outra origem (ex.:
-# o log de avaliacao de permissao do V1, que grava o comando avaliado).
+# o log de avaliacao de permissao da CLI, que grava o comando avaliado).
 # A troca e 1:1 (mesmo tamanho) — inode e tamanho preservados, sem truncate
 # abaixo do tamanho original e sem perda de bytes do daemon (FIND-001).
 redact_v2_log_values() {
@@ -1101,13 +1099,14 @@ PY
     return "$rc"
 }
 
-# Encerra APENAS o que este launcher iniciou. Nunca usa `pkill -f "opencode web"`
-# (mata o TUI).
+# Encerra APENAS o que este launcher iniciou. Nunca usa `pkill -f` amplo por
+# padrao de nome — um filtro generico alcancaria processos alheios a este
+# launcher (inclusive o TUI).
 #
 # A posse do daemon e decidida pelo PID ATUAL (FIND-007 + FIND-001 da 9a
 # revisao): o snapshot do estado ANTES do start (`DAEMON_PID_BEFORE`) NAO
-# decide — os proprios `service set` matam o daemon pre-existente (SIGTERM,
-# facts 8.2 item 4) e o `service start` sobe um daemon NOVO. O que decide e
+# decide — os proprios `service set` matam o daemon pre-existente (SIGTERM)
+# e o `service start` sobe um daemon NOVO. O que decide e
 # quem esta NO AR agora: se o PID ATUAL do daemon difere do PID inicial, o
 # daemon no ar e deste launcher e PRECISA ser encerrado — senao ele fica
 # orfao segurando a porta 49374 depois que o `service.json` e removido.
@@ -1320,9 +1319,9 @@ fi
 export OPENCODE_CONFIG
 
 # DB ISOLADO por invocacao (FIND-003): o daemon do service mode do V2 nao
-# pode abrir o DB real do V1 antes do cutover (T24).
+# pode abrir o DB padrao compartilhado fora do isolamento deste launcher.
 export OPENCODE_DB="$SERVICE_DB"
-log_info "DB isolado do service mode: $SERVICE_DB (o DB real do V1 em ~/.local/share/opencode/opencode.db NAO e tocado)."
+log_info "DB isolado do service mode: $SERVICE_DB (o DB padrao em ~/.local/share/opencode/opencode.db NAO e tocado)."
 
 # Detecta o estado ANTES de qualquer `service set`: no V2, um `service set`
 # (ex.: `service set password`) envia SIGTERM ao daemon em execucao para que
@@ -1423,7 +1422,7 @@ unset RENDER_API_KEY
 #
 # A route e PRESERVADA: com o service.json no schema V2 valido (garantido por
 # `restore_route` acima), o V2 reaproveita `remote.route` — o passo so
-# REGENERA a route quando o arquivo viola o schema (facts 5.4 / FIND-005).
+# REGENERA a route quando o arquivo viola o schema (FIND-005).
 # O passo e sempre executado porque ele tambem garante que o tunel OpenTunnel
 # esteja de pe (o `service set` anterior derrubou o daemon em execucao).
 run_critical "$OPENCODE_BIN" service set remote true
@@ -1449,18 +1448,12 @@ else
     log_info "disabled ja esta false (pair funciona)."
 fi
 
-# 4c) service set port — so se colidir com a 4096 do V1 (que esta em producao).
-# A porta configurada e lida do service.json; se nao houver, vale o default do
-# canal `latest` (49374 — facts 4.1), que nao colide com a 4096.
+# 4c) Porta do service mode — leitura para log e status: a porta configurada
+# e lida do service.json; se nao houver, vale o default do canal `latest`
+# (49374).
 SERVICE_PORT="$(read_service_json_field port "$SERVICE_JSON_FILE" 2>/dev/null || true)"
 [ -n "$SERVICE_PORT" ] || SERVICE_PORT="$DEFAULT_SERVICE_PORT"
-if [ "$SERVICE_PORT" = "$V1_WEB_PORT" ]; then
-    log_warn "Porta do service mode ($SERVICE_PORT) colide com o V1 'opencode web' em producao — fixando em $DEFAULT_SERVICE_PORT."
-    run_critical "$OPENCODE_BIN" service set port "$DEFAULT_SERVICE_PORT"
-    check_route_preserved "$EXPECTED_ROUTE" "service set port"
-    SERVICE_PORT="$DEFAULT_SERVICE_PORT"
-fi
-log_info "Porta do service mode: $SERVICE_PORT (o V1 'opencode web' na 4096 nao e tocado)."
+log_info "Porta do service mode: $SERVICE_PORT."
 
 # ---------------------------------------------------------------------------
 # 5) service start
@@ -1527,7 +1520,7 @@ PAIR_OUTPUT_TMP="$PAIR_OUTPUT_FILE.tmp"
 chmod 600 "$PAIR_OUTPUT_TMP"
 if ! run_critical "$OPENCODE_BIN" pair --remote --yes > "$PAIR_OUTPUT_TMP" 2>&1; then
     log_error "pair --remote --yes falhou:"
-    # A saida bruta do `pair` pode conter o PAIRING LINK (facts 8.2 item 9) e
+    # A saida bruta do `pair` pode conter o PAIRING LINK e
     # o stderr do launcher pode acabar num log legivel por outros (FIND-003):
     # o link e REDIGIDO antes de despejar. Sem `sed` (deny-list) — a redacao e
     # feita em python3.
@@ -1623,8 +1616,8 @@ if [ "$SHUTDOWN_REQUESTED" = "true" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Fica em foreground: o daemon do service mode e quem sustenta o tunel
-# (facts 4.7/5.6), mas o launcher precisa ficar vivo para o wrapper Termux
+# Fica em foreground: o daemon do service mode e quem sustenta o tunel,
+# mas o launcher precisa ficar vivo para o wrapper Termux
 # manter o PID file valido e para o trap saber o que encerrar.
 # ---------------------------------------------------------------------------
 
