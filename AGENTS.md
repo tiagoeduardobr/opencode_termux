@@ -214,6 +214,8 @@ Lista completa: `opencode.json` permission.skill.
   e é a regra da raiz que impede versionar a senha do servidor em texto claro.
 - **`opencode.json`**: usa paths relativos `.config/opencode/skills/`.
   Agentes são definidos via markdown em `.config/opencode/agents/` (auto-descobertos).
+- **JSON em plans**: dentro de strings JSON, escapar `\.` como `\\.` (o JSON de um
+  plano quebrou por escape inválido; a regra vale para regex dentro de acceptance).
 - **`permission.task` (OpenCode 2)**: Substitui o `rbac` custom. Controla
   quais subagentes um agente pode invocar via Task tool.
 

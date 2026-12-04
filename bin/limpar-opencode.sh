@@ -99,6 +99,13 @@ BACKUP_CANDIDATES=(
     "/root/backups/opencode-v1-backup-20261108_0017/opencode.db"
     "/data/data/com.termux/files/usr/tmp/opencode-v1-backup-20261108_0017/opencode.db"
 )
+# NOTA (ponto cego `v1-`): os paths acima com prefixo `opencode-v1-backup-*`
+# sao REAIS no device (sondagem de backup da migracao) — NAO sao vestigio do
+# V1 a remover. As guardas de varredura deste script (remocao por padrao de
+# nome) tem um ponto cego CONHECIDO para a forma curta `v1-` (ex.: um
+# `opencode-v1-*.db` solto que nao case nos candidatos acima) —
+# documentado como EXCECAO, nao como bug: a sondagem e whitelisted e
+# o cleanup nao varre genericamente por `v1-`.
 BACKUPS_FOUND=()
 
 # Snapshots: default NAO limpa (LIMPAR_SNAPSHOTS=1 antes de executar).

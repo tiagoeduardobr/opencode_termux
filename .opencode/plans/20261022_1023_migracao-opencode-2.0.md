@@ -895,7 +895,7 @@ A T17 está **dispensada por decisão do usuário** (25/11/2026): o **OpenTunnel
 
 ### T18 — Migrar `bin/limpar-opencode.sh` (sem o subcomando de DB legado)
 
-- [x] **Status:** concluído em [28/11/2026:00:17]
+- [x] **Status:** concluído em [28/11/2026:12:21] (validação T01 do plano ativo 20261128_0947; marcação original às 00:17 foi feita em working tree pelo agente anterior, sem commit, e absorvida pelo commit 190bfb0)
 - **Depende de:** T14
 - **Arquivos:** `bin/limpar-opencode.sh`
 - **Complexidade:** média

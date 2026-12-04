@@ -1296,6 +1296,23 @@ log_info "Launcher do canal OpenTunnel (service mode) — binario: $OPENCODE_BIN
 log_info "OPENCODE_CONFIG (absoluto): $OPENCODE_CONFIG"
 log_info "Log do launcher (600): $LAUNCHER_LOG_FILE"
 
+# Detecta o estado ANTES de qualquer `service set`: no V2, um `service set`
+# (ex.: `service set password`) envia SIGTERM ao daemon em execucao para que
+# ele recarregue a config — ou seja, o daemon cai no meio da configuracao.
+# O PID do daemon ANTES e medido para decidir a POSSE no cleanup (FIND-007).
+#
+# TEM de ser ANTES do snapshot do config global (0b): o snapshot pode ABORTAR
+# o launcher (saneamento falhou) e o cleanup roda mesmo assim — sem o PID de
+# referencia (DAEMON_PID_BEFORE vazio), o cleanup adotaria QUALQUER daemon
+# pre-existente (`current_pid != ""`) e chamaria `service stop` em um servico
+# que este launcher NAO criou (violacao de posse, FIND-001).
+DAEMON_PID_BEFORE="$(service_daemon_pid || true)"
+if [ -n "$DAEMON_PID_BEFORE" ]; then
+    log_info "Servico background ja estava ativo no inicio (PID $DAEMON_PID_BEFORE) — os 'service set' o encerram (SIGTERM) e o 'service start' sobe um daemon NOVO; o PID inicial fica so como referencia de posse no cleanup."
+else
+    log_info "Nenhum servico background ativo no inicio — o daemon do 'service start' sera um daemon NOVO deste launcher."
+fi
+
 # ---------------------------------------------------------------------------
 # 0b) Guarda de integridade do config global (FIND-016)
 # ---------------------------------------------------------------------------
@@ -1322,17 +1339,6 @@ export OPENCODE_CONFIG
 # pode abrir o DB padrao compartilhado fora do isolamento deste launcher.
 export OPENCODE_DB="$SERVICE_DB"
 log_info "DB isolado do service mode: $SERVICE_DB (o DB padrao em ~/.local/share/opencode/opencode.db NAO e tocado)."
-
-# Detecta o estado ANTES de qualquer `service set`: no V2, um `service set`
-# (ex.: `service set password`) envia SIGTERM ao daemon em execucao para que
-# ele recarregue a config — ou seja, o daemon cai no meio da configuracao.
-# O PID do daemon ANTES e medido para decidir a POSSE no cleanup (FIND-007).
-DAEMON_PID_BEFORE="$(service_daemon_pid || true)"
-if [ -n "$DAEMON_PID_BEFORE" ]; then
-    log_info "Servico background ja estava ativo no inicio (PID $DAEMON_PID_BEFORE) — os 'service set' o encerram (SIGTERM) e o 'service start' sobe um daemon NOVO; o PID inicial fica so como referencia de posse no cleanup."
-else
-    log_info "Nenhum servico background ativo no inicio — o daemon do 'service start' sera um daemon NOVO deste launcher."
-fi
 
 # Endurece o log do V2 ANTES de qualquer `service set` (FIND-002).
 harden_v2_log

@@ -42,7 +42,7 @@ V2=opencode2
 | 12 | `service.json` grava a senha do serviço em texto claro **dentro do repo** (via symlink) e `service stop` **não** o remove | `.gitignore` + limpeza manual obrigatória |
 | 13 | O log do V2 é **compartilhado** com a instalação anterior (`~/.local/share/opencode/log/opencode.log`, mesmo inode) — `OPENCODE_DB` isola o DB, **não** o log | Diagnóstico e leitura de log |
 | 14 | O serviço compartilhado roda como `/.l2s/.l2s.opencode0001.0002 serve --service` (proot `--link2symlink`) — não casa com `opencode serve` nem `opencode2` | Detecção de processos residuais |
-| 15 | A senha do servidor vive **fora do repo** (`$PREFIX/tmp/opencode_password.txt`, chmod 600) | `.env` versionado não a recebe |
+| 15 | A senha do servidor vive **fora do repo**: persistida em `$SECRET_DIR/password` (chmod 600, recuperável) e efetivada via `service.json` dentro do repo (gitignored pela regra da **raiz**, removido no stop). O handoff pré-service mode `$PREFIX/tmp/opencode_password.txt` é **obsoleto** | `.env` versionado não a recebe |
 
 ---
 
@@ -526,7 +526,7 @@ ls -la ~/.config/opencode/service.json   # ainda existe
 rm -f ~/.config/opencode/service.json
 ```
 
-**Mitigação no repo:** `.gitignore` **da raiz** contém `.config/opencode/service.json` (garantia repo-wide, inclusive em clone novo); o `.config/opencode/.gitignore` local é redundante e local-only. Os stop scripts (T10) removem `rm -f "$CONFIG_DIR/service.json"` **após** `opencode2 service stop`.
+**Mitigação no repo:** `.gitignore` **da raiz** contém `.config/opencode/service.json` (garantia repo-wide, inclusive em clone novo). O `.config/opencode/.gitignore` local (local-only, não versionado — ele se auto-ignora) tem 3 entradas: `node_modules`, `bun.lock` e o próprio `.gitignore`; o ignore de `service.json` **não** está nele — vem exclusivamente da regra da **raiz**, que é o que impede versionar a senha do servidor em texto claro num clone novo. Os stop scripts (T10) removem `rm -f "$CONFIG_DIR/service.json"` **após** `opencode2 service stop`.
 
 **Proveniência:** verificado em 08/11/2026 — arquivo criado com `{"password":"…"}` (64 B), `opencode2 service stop` encerrou o serviço (0 processos residuais) e o arquivo **permaneceu**.
 
@@ -599,7 +599,7 @@ opencode2 service status
 
 ### 12.4 Decisão: a senha do servidor vive **fora do repo**
 
-**Decisão:** a senha do servidor do V2 **não** fica no repositório. Ela é gerada/persistente em `$PREFIX/tmp/opencode_password.txt` (chmod 600) e lida pelos launchers (`run-*.sh`) e pelos wrappers Termux (`bin/opencode-*.sh`).
+**Decisão:** a senha do servidor do V2 **não** fica no repositório. No esquema vigente (service mode), ela é gerada pelo launcher, persistida **fora do repo** em `$SECRET_DIR/password` (chmod 600, recuperável) e efetivada via `service set password` no `service.json` dentro do repo — que é gitignored pela regra da **raiz** e removido no stop/cleanup. A senha **nunca sai por canal remoto** (o ntfy recebe só a URL; a entrega é só local). O único transporte é o handoff **local** `$PREFIX/tmp/opencode_tunnel_password.txt` (modo 600, escrita atômica, lido pelo botão "Copiar senha" do wrapper). O antigo `$PREFIX/tmp/opencode_password.txt` do esquema pré-service mode é obsoleto.
 
 **Consequências:**
 
@@ -612,6 +612,17 @@ opencode2 service status
 ### 12.5 Registro 02/12/2026 (T14): plugin/SDK permanecem como dependências diretas
 
 Registro 02/12/2026 (T14): `@opencode/plugin` + `@opencode/sdk` 2.4.3 permanecem como dependências diretas da config global — não há plugin custom; remoção futura é follow-up.
+
+### 12.6 Follow-ups pós-migração (04/12/2026)
+
+Registro do lote consolidado de follow-ups dos reviews da migração (branch `fix/followups-pos-migracao`):
+
+- **(A) Testes de launcher (2 FAILs)**: os testes de releitura pós-saneamento exigem que o binário do serviço NUNCA seja invocado quando o launcher aborta antes da seção crítica. Root cause: `DAEMON_PID_BEFORE` era capturado só DEPOIS do snapshot do config global; no caminho de abort, vazio, o cleanup adotava qualquer daemon pre-existente (`current_pid != ""`) e chamava `service stop` nele — violação de posse (FIND-001) que, em produção, derrubaria o serviço vivo de outra execução. Fix: captura do `DAEMON_PID_BEFORE` movida para antes do snapshot (`run-opentunnel.sh`). Suite: 120 PASS / 0 FAIL.
+- **(B) Ponto cego `v1-`**: os paths `opencode-v1-backup-*` em `BACKUP_CANDIDATES` (`bin/limpar-opencode.sh`) são reais no device (sondagem de backup), não vestígio V1; as guardas de varredura têm ponto cego conhecido para a forma `v1-` — comentado no script como exceção documentada.
+- **(C) Proveniência do timestamp da T18**: o literal `[28/11/2026:00:17]` no plano antigo entrou apenas no commit `190bfb0` (`git log -S` sem ocorrência anterior) — marcação em working tree pelo agente anterior, sem commit, absorvida pela migração. Corrigido para `[28/11/2026:12:21]` (validação T01 do plano ativo 20261128_0947) com anotação de proveniência.
+- **(D) Correções de redação**: seção 12.1 — o `.gitignore` local (3 entradas: `node_modules`, `bun.lock`, `.gitignore`) não é "redundante"; o ignore de `service.json` vem da regra da RAIZ. Tabela 15 + seção 12.4 — o handoff pré-service mode `$PREFIX/tmp/opencode_password.txt` é obsoleto; a senha vive em `$SECRET_DIR/password` + `service.json` (gitignored pela raiz, removido no stop). A senha **nunca sai por canal remoto** (o ntfy recebe só a URL; a entrega é só local) — o único transporte é o handoff **local** `$PREFIX/tmp/opencode_tunnel_password.txt` (modo 600, escrita atômica, lido pelo botão "Copiar senha" do wrapper).
+- **(E) Convenção de escape JSON**: bullet adicionado ao `AGENTS.md` ("JSON em plans": escapar `\.` como `\\.` dentro de strings JSON — regex em acceptance incluída).
+- **(F) shellcheck instalado** (0.11.0, apt no proot — AMBIENTE, não repo): varredura dos 6 scripts canônicos retornou **14 findings** (1 error / 6 warnings / 7 info; RC=1) — apenas reportados como follow-up: `shell/aliases.sh` concentra 6 (SC2148 error por falta de shebang + 5× SC2139 de aliases que expandem na definição), `run-opentunnel.sh` 2 (SC2009, SC2034), `bin/opencode-tunnel.sh` 2 (SC1091, SC2016), `bin/opencode-tunnel-stop.sh` 2 (SC1091, SC2016), `bin/limpar-opencode.sh` 2 (SC2329, SC2016), `scripts/setup.sh` 0.
 
 ---
 
