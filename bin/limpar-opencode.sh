@@ -193,6 +193,8 @@ SERVICE_JSON_OWNED="false"
 DB_REMOCAO_INICIADA="false"
 STATS_OUT_FILE=""
 
+# SC2329 intencional: `cleanup` e invocada indiretamente via `trap cleanup EXIT` — nunca por chamada direta.
+# shellcheck disable=SC2329
 cleanup() {
     local rc=$?
     if [ "$LIMPEZA_AUTORIZADA" = "true" ]; then
@@ -271,6 +273,8 @@ reexec_in_proot() {
     # re-exec perderia `--yes`/`--force-live-db` e o script abortaria no
     # prompt (sem TTY) ou no gate do servidor em producao — achado medido
     # na validacao no device (FIND-012).
+    # SC2016 intencional: $1/$2/$@ sao posicionais do bash -c INTERNO do proot (args repassados apos `_` — FIND-012).
+    # shellcheck disable=SC2016
     exec proot-distro login ubuntu --shared-tmp -- bash -c \
         'cd "$1" && HOME="${2:-$HOME}" && shift 2 && exec bash ./bin/limpar-opencode.sh "$@"' \
         _ "$REPO_DIR" "$target_home" "${CLI_ARGS[@]}"

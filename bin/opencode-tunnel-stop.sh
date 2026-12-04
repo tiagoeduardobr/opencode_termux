@@ -22,6 +22,8 @@ umask 077
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
 # Configuracao sempre vem da raiz do repo, nunca do CWD.
+# SC1091 intencional: o .env e opcional e especifico do device (nao existe em clone novo) — fora da analise estatica.
+# shellcheck disable=SC1091
 if [ -f "$SCRIPT_DIR/.env" ]; then
     set -a; source "$SCRIPT_DIR/.env"; set +a
 fi
@@ -136,6 +138,8 @@ kv() {
 # reportaria 0 falsos e deixaria o servico vivo. A identificacao de
 # processos fora do V2 e feita por PID file / caminho do binario,
 # nunca por string generica.
+# SC2016 intencional: o payload e TEXTO de script executado dentro do proot via `bash -c "$INNER_PAYLOAD" _ ...` — as variaveis expandem no payload, nunca no Termux.
+# shellcheck disable=SC2016
 INNER_PAYLOAD='
 set -uo pipefail
 PAYLOAD_MARKER="__OPENCODE_TUNNEL_STOP__"

@@ -1,3 +1,6 @@
+# shellcheck shell=bash
+# SC2139 intencional: o path absoluto do repo e fixado na DEFINICAO de cada alias (expansao unica no `source`; os scripts alvo nao se movem apos o setup).
+# shellcheck disable=SC2139
 OPENCODE_TERMUX_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 alias opencode_tunnel="$OPENCODE_TERMUX_DIR/bin/opencode-tunnel.sh"

@@ -7,6 +7,8 @@ umask 077
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
 # Configuracao sempre vem da raiz do repo, nunca do CWD.
+# SC1091 intencional: o .env e opcional e especifico do device (nao existe em clone novo) — fora da analise estatica.
+# shellcheck disable=SC1091
 if [ -f "$SCRIPT_DIR/.env" ]; then
     set -a; source "$SCRIPT_DIR/.env"; set +a
 fi
@@ -107,6 +109,8 @@ echo "[INFO] Iniciando proot + OpenTunnel..."
 echo "[INFO] Projeto: $PROJECT_DIR"
 echo "[INFO] Log: $LOG_FILE"
 
+# SC2016 intencional: aspas simples preservam $1 para o bash -c INTERNO do proot (o path real chega via `_ "$SCRIPT_DIR"`).
+# shellcheck disable=SC2016
 nohup proot-distro login ubuntu --shared-tmp -- bash -c '
   cd "$1" && exec ./run-opentunnel.sh
 ' _ "$SCRIPT_DIR" </dev/null >"$LOG_FILE" 2>&1 &

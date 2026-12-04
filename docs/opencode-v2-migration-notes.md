@@ -624,6 +624,27 @@ Registro do lote consolidado de follow-ups dos reviews da migração (branch `fi
 - **(E) Convenção de escape JSON**: bullet adicionado ao `AGENTS.md` ("JSON em plans": escapar `\.` como `\\.` dentro de strings JSON — regex em acceptance incluída).
 - **(F) shellcheck instalado** (0.11.0, apt no proot — AMBIENTE, não repo): varredura dos 6 scripts canônicos retornou **14 findings** (1 error / 6 warnings / 7 info; RC=1) — apenas reportados como follow-up: `shell/aliases.sh` concentra 6 (SC2148 error por falta de shebang + 5× SC2139 de aliases que expandem na definição), `run-opentunnel.sh` 2 (SC2009, SC2034), `bin/opencode-tunnel.sh` 2 (SC1091, SC2016), `bin/opencode-tunnel-stop.sh` 2 (SC1091, SC2016), `bin/limpar-opencode.sh` 2 (SC2329, SC2016), `scripts/setup.sh` 0.
 
+### 12.7 Shellcheck zerado (04/12/2026)
+
+Resolução dos **14 findings** do item (F), sem alteração de comportamento em runtime — **2 fixes reais + 12 supressões justificadas** (directive `# shellcheck disable=` com comentário de uma linha):
+
+| Script | Findings | Fixes reais | Supressões justificadas |
+| --- | --- | --- | --- |
+| `shell/aliases.sh` | 6 | 1 (SC2148) | 5 (SC2139 ×5, 1 directive block-level) |
+| `run-opentunnel.sh` | 2 | 1 (SC2034) | 1 (SC2009) |
+| `bin/opencode-tunnel.sh` | 2 | 0 | 2 (SC1091, SC2016) |
+| `bin/opencode-tunnel-stop.sh` | 2 | 0 | 2 (SC1091, SC2016) |
+| `bin/limpar-opencode.sh` | 2 | 0 | 2 (SC2329, SC2016) |
+| `scripts/setup.sh` | 0 | 0 | 0 |
+
+Casos mais relevantes:
+
+- **SC2034 — única linha executável alterada**: `attempt` em `wait_for_daemon_pid` (`run-opentunnel.sh`) era contador de loop órfão — grep confirmou que só existia no `local` e no próprio `for` (nunca usada no corpo, nem exportada). Removida: `for attempt in $(seq 1 10)` → `for _ in $(seq 1 10)` (o loop de retry permanece idêntico). Nenhuma dependência de `$_` no launcher (grep vazio antes da troca).
+- **SC2148 — fix canônico para arquivo sourced**: `shell/aliases.sh` é *sourced* (nunca executado), então a correção é a directive `# shellcheck shell=bash` na primeira linha — **não** um shebang.
+- **SC2016/SC1091 — padrões intencionais verificados, não bugs**: os payloads em aspas simples (`bash -c 'cd "$1" && exec ./run-opentunnel.sh' _ "$SCRIPT_DIR"`, `INNER_PAYLOAD`, re-exec do limpar-opencode) expandem as variáveis DENTRO do proot — os args chegam após `_` como posicionais do `bash -c` interno; expandir no lado Termux seria o bug. O `.env` é opcional e específico do device (não existe em clone novo) — fora da análise estática. `cleanup` do limpar-opencode é invocada só via `trap cleanup EXIT` (SC2329). O `ps|grep` do launcher (SC2009) usa o padrão restrito `[s]erve --service` com exclusão prévia de shells (FIND-008) — `pgrep -f` tem semântica diferente.
+- **Fato medido da ferramenta (shellcheck 0.11.0)**: uma directive `# shellcheck disable=` imediatamente antes de uma linha composta (`set -a; source ...; set +a`) **não** cobre o `source` — a annotation ancora no primeiro comando da linha (`set -a`). A posição correta é antes do `if` que envolve o bloco (a directive cobre o comando composto inteiro). Verificado com controle negativo/positivo e re-medido no arquivo real.
+- **Gates pós-fix** (branch `fix/shellcheck-findings`): shellcheck nos 6 arquivos RC=0 (zero findings) · `bash -n` RC=0 nos 6 · `npm run test:secrets` 120 PASS / 0 FAIL · `lint:docs` sem issues · diff restrito aos arquivos do escopo.
+
 ---
 
 ## Referências

@@ -868,6 +868,8 @@ service_daemon_running() {
 
 # Lista os PIDs dos daemons do service mode (um por linha).
 service_daemon_pids() {
+    # SC2009 intencional (FIND-008): padrao restrito de args com exclusao previa de shells — `pgrep -f` tem semantica diferente.
+    # shellcheck disable=SC2009
     ps -eo pid,comm,args \
         | grep -vE '^[[:space:]]*[0-9]+[[:space:]]+(bash|sh|dash|zsh|ksh)[[:space:]]' \
         | grep -E '[s]erve --service' \
@@ -881,8 +883,8 @@ service_daemon_pid() {
 
 # Aguarda o daemon do service mode aparecer e devolve o PID (FIND-007).
 wait_for_daemon_pid() {
-    local attempt pid=""
-    for attempt in $(seq 1 10); do
+    local pid=""
+    for _ in $(seq 1 10); do
         pid="$(service_daemon_pid || true)"
         if [ -n "$pid" ]; then
             printf '%s' "$pid"
