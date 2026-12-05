@@ -41,8 +41,51 @@ fi
 echo ""
 
 # ── 3. Aliases ─────────────────────────────────────────────────────────
-ALIAS_LINE="source \"$SCRIPT_DIR/shell/aliases.sh\""
-BASHRC="$HOME/.bashrc"
+# Os aliases apontam para bin/* com shebang Termux — só executam no shell do
+# Termux. Quando o setup roda DENTRO do proot (HOME=/root) com o home do
+# Termux visível, o bashrc correto é o do usuário do Termux (o /root/.bashrc
+# não é lido pelo shell do Termux; e executar os wrappers de dentro do proot
+# aninharia proot). Override SETUP_BASHRC_TARGET: alvo explícito para testes
+# e validação controlada — os testes isolam HOME e nunca tocam o bashrc real.
+TERMUX_HOME="/data/data/com.termux/files/home"
+if [ -n "${SETUP_BASHRC_TARGET:-}" ]; then
+    BASHRC="$SETUP_BASHRC_TARGET"
+    echo "[INFO] SETUP_BASHRC_TARGET definido — aliases registrados em $BASHRC (override de teste)"
+elif [ "$HOME" = "/root" ] && [ -d "$TERMUX_HOME" ]; then
+    BASHRC="$TERMUX_HOME/.bashrc"
+    echo "[INFO] Clone dentro do proot detectado — aliases registrados no .bashrc do Termux ($BASHRC)"
+else
+    BASHRC="$HOME/.bashrc"
+fi
+
+# Conteúdo da linha registrada:
+#   - Nativo (Termux): path do repo como o Termux o vê ($SCRIPT_DIR).
+#   - In-proot (HOME=/root + home do Termux visível): o MESMO clone é visto
+#     pelo Termux pelo rootfs do proot-distro, e o setup NÃO consegue computar
+#     esse path (o subtree do rootfs não resolve de dentro — bind seletivo do
+#     files/usr; fato medido em 04/12/2026). A linha usa $PREFIX relativo: o
+#     SHELL DO TERMUX resolve $PREFIX no source. Path absoluto de rootfs
+#     congelou o bloco V1 quando o layout mudou (containers/ → installed-
+#     rootfs/); se o layout mudar de novo, re-rodar o setup regenera a linha.
+if [ "$HOME" = "/root" ] && [ -d "$TERMUX_HOME" ]; then
+    # <distro> do rootfs: ID do /etc/os-release (canônico, já minúsculo);
+    # fallback NAME→minúsculo (1ª palavra) e, por último, 'ubuntu'.
+    DISTRO=""
+    if [ -r /etc/os-release ]; then
+        DISTRO="$(grep -m1 '^ID=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"' || true)"
+        if [ -z "$DISTRO" ]; then
+            DISTRO="$(grep -m1 '^NAME=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"' \
+                | tr '[:upper:]' '[:lower:]' | awk 'NR==1{print $1}' || true)"
+        fi
+    fi
+    DISTRO="${DISTRO:-ubuntu}"
+    # $PREFIX deve permanecer LITERAL na linha gravada (o shell do Termux resolve
+    # no source) — aspas simples intencionais; SC2016 é falso-positivo aqui.
+    # shellcheck disable=SC2016
+    ALIAS_LINE='source "$PREFIX/var/lib/proot-distro/installed-rootfs/'"$DISTRO$SCRIPT_DIR"'/shell/aliases.sh"'
+else
+    ALIAS_LINE="source \"$SCRIPT_DIR/shell/aliases.sh\""
+fi
 
 if [ -f "$BASHRC" ] && grep -qF "$ALIAS_LINE" "$BASHRC" 2>/dev/null; then
     echo "[OK] Aliases ja configurados em $BASHRC"
@@ -50,6 +93,12 @@ else
     echo "[INFO] Adicionando alias ao $BASHRC..."
     echo "$ALIAS_LINE" >> "$BASHRC"
     echo "[OK] Alias adicionado"
+fi
+
+# Aviso de bloco obsoleto (sem editar o bashrc do usuário — a limpeza é manual):
+if grep -qE 'opencode_web|containers/ubuntu/rootfs' "$BASHRC" 2>/dev/null; then
+    echo "[WARN] $BASHRC contém aliases V1 obsoletos (opencode_web*) ou path de rootfs antigo (containers/ubuntu/rootfs)."
+    echo "       Remova manualmente — os aliases atuais vêm da linha 'source .../shell/aliases.sh'."
 fi
 
 echo ""
