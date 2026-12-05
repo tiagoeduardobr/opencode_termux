@@ -1213,6 +1213,149 @@ else
     printf 'SKIP: releitura pos-saneamento vazia (launcher ou git indisponivel)\n'
 fi
 
+# ── 38. §3 do setup.sh: detecção de layout do proot-distro (FIND-001) ──────
+# A branch in-proot do §3 é exercitada em modo SIMULADO: AMBOS os overrides
+# (SETUP_PD_BASE + SETUP_TERMUX_HOME) apontam para fixtures em $WORK e o HOME
+# é isolado em sandbox — NUNCA HOME=/root real (o setup inteiro com HOME=/root
+# tocaria o symlink global ~/.config/opencode e o /root/.bashrc do device).
+# Layouts conhecidos do proot-distro:
+#   - containers/<distro>/rootfs     (proot-distro antigo — layout deste device)
+#   - installed-rootfs/<distro>/root (proot-distro novo)
+# Sem layout detectável → [WARN] e NENHUMA linha gravada (nunca path morto).
+LAYOUT_SBX="$WORK/layout-sandbox"
+LAYOUT_SETUP="$LAYOUT_SBX/scripts/setup.sh"
+mkdir -p "$LAYOUT_SBX/scripts"
+write_portable_script "$SETUP_SH" "$LAYOUT_SETUP"
+
+# <distro> esperado: mesma detecção canônica do setup (ID do /etc/os-release;
+# o device mede ID presente e já minúsculo — §12.8).
+LAYOUT_DISTRO=""
+if [ -r /etc/os-release ]; then
+    LAYOUT_DISTRO="$(grep -m1 '^ID=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"' || true)"
+fi
+LAYOUT_DISTRO="${LAYOUT_DISTRO:-ubuntu}"
+
+# Linhas esperadas ($SCRIPT_DIR do setup = o sandbox; $PREFIX permanece
+# LITERAL na linha — o shell do Termux resolve no source).
+# shellcheck disable=SC2016  # $PREFIX deve permanecer literal na linha gravada
+LAYOUT_LINE_CONTAINERS='source "$PREFIX/var/lib/proot-distro/containers/'"$LAYOUT_DISTRO/rootfs$LAYOUT_SBX"'/shell/aliases.sh"'
+# shellcheck disable=SC2016
+LAYOUT_LINE_INSTALLED='source "$PREFIX/var/lib/proot-distro/installed-rootfs/'"$LAYOUT_DISTRO/root$LAYOUT_SBX"'/shell/aliases.sh"'
+
+LAYOUT_OUT=""
+LAYOUT_RC=0
+run_layout_setup() {
+    # <home> <termux-home> <pd-base> — roda a cópia portátil do setup com o
+    # HOME isolado e os DOIS overrides de fixture (modo proot simulado).
+    LAYOUT_OUT="$(env HOME="$1" SETUP_TERMUX_HOME="$2" SETUP_PD_BASE="$3" \
+        bash "$LAYOUT_SETUP" 2>&1)"
+    LAYOUT_RC=$?
+}
+
+# 38.1 containers/ presente (sem installed-rootfs) → linha com o rootfs
+#      'containers/<distro>/rootfs' e $PREFIX LITERAL.
+L1_HOME="$WORK/layout-home-containers"
+L1_THOME="$WORK/layout-termux-containers"
+L1_PDB="$WORK/layout-pd-containers"
+mkdir -p "$L1_HOME" "$L1_THOME" "$L1_PDB/containers"
+run_layout_setup "$L1_HOME" "$L1_THOME" "$L1_PDB"
+if [ "$LAYOUT_RC" -eq 0 ]; then
+    ok "layout containers: setup termina com exit 0"
+else
+    ko "layout containers: setup termina com exit 0 (exit obtido $LAYOUT_RC)"
+    printf '      saida: %s\n' "$LAYOUT_OUT"
+fi
+if [ -f "$L1_THOME/.bashrc" ] && grep -qF "$LAYOUT_LINE_CONTAINERS" "$L1_THOME/.bashrc"; then
+    ok "layout containers: linha gravada com o rootfs containers/<distro>/rootfs"
+else
+    ko "layout containers: linha gravada com o rootfs containers/<distro>/rootfs"
+    printf '      saida: %s\n' "$LAYOUT_OUT"
+    [ -f "$L1_THOME/.bashrc" ] && printf '      bashrc: %s\n' "$(cat "$L1_THOME/.bashrc")"
+fi
+# shellcheck disable=SC2016  # literal de proposito: $PREFIX deve estar na linha
+LAYOUT_PREFIX_MARK='$PREFIX/var/lib/proot-distro/containers/'
+if [ -f "$L1_THOME/.bashrc" ] && grep -qF "$LAYOUT_PREFIX_MARK" "$L1_THOME/.bashrc"; then
+    ok "layout containers: \$PREFIX permanece literal na linha gravada"
+else
+    ko "layout containers: \$PREFIX permanece literal na linha gravada"
+fi
+
+# 38.2 installed-rootfs/ presente (sem containers) → linha com
+#      'installed-rootfs/<distro>/root'.
+L2_HOME="$WORK/layout-home-installed"
+L2_THOME="$WORK/layout-termux-installed"
+L2_PDB="$WORK/layout-pd-installed"
+mkdir -p "$L2_HOME" "$L2_THOME" "$L2_PDB/installed-rootfs"
+run_layout_setup "$L2_HOME" "$L2_THOME" "$L2_PDB"
+if [ "$LAYOUT_RC" -eq 0 ]; then
+    ok "layout installed-rootfs: setup termina com exit 0"
+else
+    ko "layout installed-rootfs: setup termina com exit 0 (exit obtido $LAYOUT_RC)"
+    printf '      saida: %s\n' "$LAYOUT_OUT"
+fi
+if [ -f "$L2_THOME/.bashrc" ] && grep -qF "$LAYOUT_LINE_INSTALLED" "$L2_THOME/.bashrc"; then
+    ok "layout installed-rootfs: linha gravada com o rootfs installed-rootfs/<distro>/root"
+else
+    ko "layout installed-rootfs: linha gravada com o rootfs installed-rootfs/<distro>/root"
+    printf '      saida: %s\n' "$LAYOUT_OUT"
+    [ -f "$L2_THOME/.bashrc" ] && printf '      bashrc: %s\n' "$(cat "$L2_THOME/.bashrc")"
+fi
+
+# 38.3 nenhum layout → [WARN] de layout e NENHUMA linha gravada (o bashrc-alvo
+#      nem chega a ser criado).
+L3_HOME="$WORK/layout-home-vazio"
+L3_THOME="$WORK/layout-termux-vazio"
+L3_PDB="$WORK/layout-pd-vazio"
+mkdir -p "$L3_HOME" "$L3_THOME" "$L3_PDB"
+run_layout_setup "$L3_HOME" "$L3_THOME" "$L3_PDB"
+if [ "$LAYOUT_RC" -eq 0 ]; then
+    ok "layout ausente: setup termina com exit 0"
+else
+    ko "layout ausente: setup termina com exit 0 (exit obtido $LAYOUT_RC)"
+    printf '      saida: %s\n' "$LAYOUT_OUT"
+fi
+case "$LAYOUT_OUT" in
+    *"detectar o layout"*) ok "layout ausente: setup emite [WARN] de layout nao detectado" ;;
+    *) ko "layout ausente: setup emite [WARN] de layout nao detectado"
+       printf '      saida: %s\n' "$LAYOUT_OUT" ;;
+esac
+if [ ! -e "$L3_THOME/.bashrc" ]; then
+    ok "layout ausente: nenhuma linha gravada (bashrc-alvo nao criado)"
+else
+    ko "layout ausente: nenhuma linha gravada (bashrc-alvo nao criado)"
+    printf '      bashrc: %s\n' "$(cat "$L3_THOME/.bashrc")"
+fi
+
+# 38.4 WARN layout-aware: com 'containers' detectado, linha morta
+#      'installed-rootfs/...' no bashrc-alvo dispara o WARN (e a linha CORRETA
+#      nao dispara).
+L4_HOME="$WORK/layout-home-warn"
+L4_THOME="$WORK/layout-termux-warn"
+L4_PDB="$WORK/layout-pd-warn"
+mkdir -p "$L4_HOME" "$L4_THOME" "$L4_PDB/containers"
+printf '%s\n' "$LAYOUT_LINE_INSTALLED" > "$L4_THOME/.bashrc"
+run_layout_setup "$L4_HOME" "$L4_THOME" "$L4_PDB"
+case "$LAYOUT_OUT" in
+    *"path de rootfs morto"*) ok "warn layout-aware: linha installed-rootfs morta dispara o WARN" ;;
+    *) ko "warn layout-aware: linha installed-rootfs morta dispara o WARN"
+       printf '      saida: %s\n' "$LAYOUT_OUT" ;;
+esac
+
+L5_HOME="$WORK/layout-home-warn-ok"
+L5_THOME="$WORK/layout-termux-warn-ok"
+L5_PDB="$WORK/layout-pd-warn-ok"
+mkdir -p "$L5_HOME" "$L5_THOME" "$L5_PDB/containers"
+printf '%s\n' "$LAYOUT_LINE_CONTAINERS" > "$L5_THOME/.bashrc"
+run_layout_setup "$L5_HOME" "$L5_THOME" "$L5_PDB"
+if [ "$LAYOUT_RC" -eq 0 ] \
+    && [[ "$LAYOUT_OUT" != *"path de rootfs morto"* ]] \
+    && [[ "$LAYOUT_OUT" == *"Aliases ja configurados"* ]]; then
+    ok "warn layout-aware: a linha correta nao dispara o WARN (aliases ja configurados)"
+else
+    ko "warn layout-aware: a linha correta nao dispara o WARN (aliases ja configurados) (exit obtido $LAYOUT_RC)"
+    printf '      saida: %s\n' "$LAYOUT_OUT"
+fi
+
 # ── Resumo ──────────────────────────────────────────────────────────────────
 printf 'Total: %d | PASS: %d | FAIL: %d\n' \
     "$(( PASS_COUNT + FAIL_COUNT ))" "$PASS_COUNT" "$FAIL_COUNT"
