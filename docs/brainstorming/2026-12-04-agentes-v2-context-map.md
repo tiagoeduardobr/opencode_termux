@@ -2,6 +2,8 @@
 
 > **Status:** PAUSADO em 04/12/2026 — retomar com "novo brainstorming do mapa de contexto".
 > Sessão original: migração OpenCode V2 concluída e publicada (main @ 485f8ff).
+>
+> **Atualização 07/12/2026:** brainstorming concluído — design aprovado em `2026-12-07-agentes-v2-design.md` (skill + emendas; FU-01 incluído). Implementação pendente de build.
 
 ## Pedido do usuário (registro textual)
 
