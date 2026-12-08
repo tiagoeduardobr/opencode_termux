@@ -45,6 +45,7 @@ opencode_termux/
   cwd vira `/root`; o `run-opentunnel.sh` define `OPENCODE_CONFIG="$SCRIPT_DIR/opencode.json"`.
 - **`OPENCODE_DB` prefixado por invocação**: sem ele o daemon resolve o DB padrão (`~/.local/share/opencode/opencode.db`),
   compartilhado com o TUI; o launcher usa `OPENCODE_TUNNEL_DB` (default: `$SECRET_DIR/opencode.db`) — o DB efetivo vive no path de `OPENCODE_DB`.
+  Para túnel e TUI compartilharem as MESMAS sessões, aponte `OPENCODE_TUNNEL_DB` para o DB padrão via `.env` (contenção SQLite mitigada por WAL — decisão do device 07/12/2026).
 - **Senha do serviço**: gerada e persistida via `service set password` no `service.json`
   (`~/.config/opencode/service.json`) — NUNCA no `.env`, NUNCA via `OPENCODE_PASSWORD`/
   `OPENCODE_SERVER_PASSWORD` (ambos são ignorados em service mode); o `service.json`
@@ -85,7 +86,7 @@ sem `exec`. Fluxo:
 6. Handoff dos 3 arquivos em `/tmp` (== `$PREFIX/tmp` do Termux, via `--shared-tmp`):
    `/tmp/opencode_tunnel_url.txt`, `/tmp/opencode_tunnel_pair.txt`,
    `/tmp/opencode_tunnel_password.txt` — todos `600`, escrita atômica
-7. Notificação ntfy com SOMENTE a URL pública (tópico aleatório persistido em `$SECRET_DIR/ntfy-topic`); senha e pairing link ficam só no canal local
+7. Notificação ntfy com a URL pública + a senha (tópico aleatório persistido em `$SECRET_DIR/ntfy-topic` — o tópico é a credencial; decisão 07/12/2026); pairing link fica só no handoff local, que segue como fallback
 8. Route persistida fora do repo (`$SECRET_DIR/route`): a URL pública não muda entre execuções; o `service.json` (senha em texto claro) é removido no cleanup
 
 Variáveis (via `.env` ou env var):
@@ -102,7 +103,7 @@ Wrapper Termux fire-and-forget: valida pré-requisitos, remove handoffs de execu
 anteriores (evita falso-verde), adquiri wake lock, sobe o proot com o launcher
 (`disown` + PID file), espera os 3 handoffs (até 90s, modo `600`) em paths fixos
 (`$PREFIX/tmp/opencode_tunnel_{url,pair,password}.txt`) e entrega a notificação local —
-o botão "Copiar senha" lê o handoff no toque; a senha nunca sai por canal remoto.
+o botão "Copiar senha" lê o handoff no toque; a senha TAMBÉM vai no corpo da notificação ntfy (tópico aleatório = credencial — decisão 07/12/2026, ver `run-opentunnel.sh`).
 
 Variáveis (via `.env` ou env var):
 

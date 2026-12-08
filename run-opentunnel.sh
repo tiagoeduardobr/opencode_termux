@@ -60,7 +60,7 @@ STATUS_FILE="$SECRET_DIR/status.txt"
 # mode do V2 resolve `~/.local/share/opencode/opencode.db` — o DB padrao
 # compartilhado — e pode migrar/escrever fora do isolamento por invocacao que
 # este launcher garante.
-# O path e isolado por invocacao (nunca exportado no shell/.env do Termux).
+# O path e isolado por invocacao (default isolado por invocacao; override de `OPENCODE_TUNNEL_DB` via `.env` e lido pelo wrapper Termux — ex.: DB padrao para compartilhar sessoes).
 SERVICE_DB="${OPENCODE_TUNNEL_DB:-$SECRET_DIR/opencode.db}"
 
 # Log do proprio V2: o CLI do V2 loga o proprio argv em
@@ -603,24 +603,55 @@ resolve_server_password() {
 # Notificacao via ntfy.sh (topic ALEATORIO por device (persistido fora do repo, 600) — reutilizado entre execucoes para idempotencia — FIND-005). Nunca
 # aborta o launcher.
 #
-# REGRA DE OURO (FIND-001): o topic do ntfy.sh e PUBLICO por padrao — qualquer
-# pessoa que conheca o nome do topic le as mensagens. Portanto esta funcao
-# envia SOMENTE a URL publica + um ponteiro para o handoff local. A SENHA e o
-# PAIRING LINK NUNCA sao enviados por ntfy.
+# REGRA DE OURO (rev. 07/12/2026 — SUBSTITUI o FIND-001, decisao do usuario):
+# o topic do ntfy.sh e PUBLICO por padrao — qualquer pessoa que conheca o nome
+# do topic le as mensagens. Com a senha agora no CORPO da notificacao, o
+# TOPICO aleatorio (~32 chars base62, ~190 bits — generate_ntfy_topic) passa a
+# ser a credencial: quem o conhece le tudo, inclusive a senha. Trade-off
+# aceito (07/12/2026) para tirar a dependencia do handoff local como unico
+# canal da senha. O PAIRING LINK segue FORA do ntfy (URL longa de uso unico;
+# o pareamento e feito no device, onde o handoff local vive) — o corpo traz a
+# URL publica, a senha e um ponteiro para o handoff local (fallback).
+#
+# ENTREGA VERIFICADA (07/12/2026): o publish usa `curl -f` + `-w '%{http_code}'`;
+# HTTP 200 e logado como entregue; qualquer outro resultado e WARN. A falha
+# NUNCA aborta o launcher (`|| true` preserva a semantica de nao-bloqueio).
 #
 # O ponteiro usa o path do TERMUX (`$PREFIX/tmp/...`): dentro do proot o
 # `/tmp` e o `$PREFIX/tmp` do Termux (via --shared-tmp), mas o path `/tmp`
 # nao existe no lado Termux — o usuario expande `$PREFIX` no shell Termux
-# (FIND-006).
+# (FIND-006). O `$PREFIX` literal no texto usa escape `\$` dentro de aspas
+# duplas (SC2016 so se aplica a aspas simples; nenhuma directive e necessaria).
+# O CORPO da mensagem NUNCA vai para o log (o _log grava em arquivo 600) —
+# so o resultado HTTP e logado.
 notify_ntfy() {
-    local topic="$1" url="$2"
+    local topic="$1" url="$2" password="$3"
+    local body="" http_code=""
     if [ -z "$topic" ]; then
         log_warn "Topic do ntfy vazio — notificacao ntfy omitida"
         return 0
     fi
-    curl -s --max-time 10 -d "OpenTunnel ativo
-URL publica: ${url}
-Senha e pairing link: leia no device (handoff local \$PREFIX/tmp/opencode_tunnel_password.txt)" "https://ntfy.sh/${topic}" >/dev/null 2>&1 || true
+    body="OpenTunnel ativo
+URL publica: ${url}"
+    if [ -n "$password" ]; then
+        body="${body}
+Senha: ${password}"
+    else
+        # Guard (07/12/2026): arquivo de senha ausente/ilegivel NAO bloqueia o
+        # envio — a mensagem sai SEM a senha e o handoff local e o fallback.
+        log_warn "Senha do servidor vazia/indisponivel — notificacao ntfy SEM a senha (handoff local: \$PREFIX/tmp/opencode_tunnel_password.txt)"
+    fi
+    body="${body}
+Pairing link: leia no device (\$PREFIX/tmp/opencode_tunnel_pair.txt)"
+    # `-f`: 4xx/5xx devolve RC != 0; `-w '%{http_code}'` imprime o codigo MESMO
+    # em falha (`000` para erro de rede). O `|| true` mantem o launcher vivo.
+    http_code="$(curl -s -f --max-time 10 -o /dev/null -w '%{http_code}' \
+        -d "$body" "https://ntfy.sh/${topic}")" || true
+    if [ "$http_code" = "200" ]; then
+        log_info "Notificacao ntfy entregue (HTTP $http_code)"
+    else
+        log_warn "Notificacao ntfy FALHOU (HTTP: ${http_code:-sem resposta})"
+    fi
 }
 
 # Le o service.json direto (sem chamar a CLI): cada invocacao de
@@ -1606,8 +1637,14 @@ REDACTED_AFTER="$(redact_v2_log_secrets || true)"
 log_info "Log do V2: linhas de argv saneadas: ${REDACTED_AFTER:-0} (apos a secao critica; in-place: inode, tamanho e offset preservados)."
 
 NTFY_TOPIC="$(resolve_ntfy_topic)"
-notify_ntfy "$NTFY_TOPIC" "$PUBLIC_URL"
-log_info "Notificacao ntfy enviada para o topic ALEATORIO '$NTFY_TOPIC' (persistido em $NTFY_TOPIC_FILE, 600) — somente URL publica, sem senha e sem pairing link; o topic fixo do .env NAO e usado neste canal (FIND-005)."
+# MUDANCA 07/12/2026: a senha passa a ir NO CORPO da notificacao (o TOPICO
+# aleatorio e a credencial — ver comentario de notify_ntfy; substitui o
+# FIND-001). O `$SECRET_PASSWORD_FILE` (= $SECRET_DIR/password) e lido aqui;
+# se o arquivo nao existir, o cat falha silenciosamente (`|| true`, obrigatorio
+# com `set -e`) e a funcao envia SEM a senha (WARN dentro dela). O handoff
+# local segue como fallback.
+notify_ntfy "$NTFY_TOPIC" "$PUBLIC_URL" "$(cat "$SECRET_PASSWORD_FILE" 2>/dev/null || true)"
+log_info "Notificacao ntfy: URL publica + senha para o topic ALEATORIO '$NTFY_TOPIC' (persistido em $NTFY_TOPIC_FILE, 600) — o TOPICO e a credencial (rev. do FIND-001, 07/12/2026); pairing link segue so no handoff local; entrega verificada por HTTP."
 
 # GUARDA DE INTEGRIDADE (FIND-016): o config global versionado nao pode
 # terminar a execucao com a chave em claro. Se a chave em claro tiver sido

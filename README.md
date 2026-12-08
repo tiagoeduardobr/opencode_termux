@@ -184,8 +184,8 @@ O que acontece:
 3. Inicia `proot-distro login ubuntu --shared-tmp` rodando `run-opentunnel.sh`
 4. Dentro do proot: o launcher define `OPENCODE_CONFIG` absoluto e `OPENCODE_DB` isolado, gera o segredo do serviço (persistido fora do repo, escrita atômica), executa `service set password`/`env`/`remote true` → `service start` → `pair --remote --yes`
 5. Os 3 handoffs são gravados em `/tmp` (== `$PREFIX/tmp` do Termux, via `--shared-tmp`): `opencode_tunnel_url.txt`, `opencode_tunnel_pair.txt`, `opencode_tunnel_password.txt` — todos modo `600`
-6. A URL pública é notificada via ntfy.sh — **somente a URL**; senha e pairing link ficam só no canal local
-7. A notificação local do Android tem o botão **"Copiar senha"** — lê o handoff no toque; a senha nunca sai por canal remoto
+6. A notificação via ntfy.sh traz a URL pública **e a senha** (tópico aleatório = credencial — decisão 07/12/2026); o pairing link fica no handoff local
+7. A notificação local do Android tem o botão **"Copiar senha"** — lê o handoff no toque; a senha TAMBÉM vai no corpo da notificação ntfy (tópico aleatório = credencial — decisão 07/12/2026, ver `run-opentunnel.sh`)
 8. O manager **sai** — o serviço fica rodando em background (PID salvo)
 
 Para parar:
@@ -297,7 +297,7 @@ bin/opencode-tunnel.sh ──proot──►  run-opentunnel.sh
                                         ├── service set password/env/remote
                                         ├── service start (daemon escuta em 127.0.0.1)
                                         ├── pair --remote --yes (URL pública + senha)
-                                        └── ntfy push (somente a URL pública)
+                                        └── ntfy push (URL pública + senha)
                                         │
                                   handoffs /tmp/opencode_tunnel_{url,pair,password}.txt (600)
                                         │
@@ -385,7 +385,7 @@ Variáveis (via `.env` ou env var):
 
 ### `bin/opencode-tunnel.sh`
 
-Wrapper Termux fire-and-forget: valida pré-requisitos, remove handoffs de execuções anteriores (evita falso-verde), adquiri wake lock, sobe o proot com o launcher (`disown` + PID file), espera os 3 handoffs (até 90s, modo `600`) em paths fixos (`$PREFIX/tmp/opencode_tunnel_{url,pair,password}.txt`) e entrega a notificação local — o botão "Copiar senha" lê o handoff no toque; a senha nunca sai por canal remoto.
+Wrapper Termux fire-and-forget: valida pré-requisitos, remove handoffs de execuções anteriores (evita falso-verde), adquiri wake lock, sobe o proot com o launcher (`disown` + PID file), espera os 3 handoffs (até 90s, modo `600`) em paths fixos (`$PREFIX/tmp/opencode_tunnel_{url,pair,password}.txt`) e entrega a notificação local — o botão "Copiar senha" lê o handoff no toque; a senha TAMBÉM vai no corpo da notificação ntfy (tópico aleatório = credencial — decisão 07/12/2026, ver `run-opentunnel.sh`).
 
 Variáveis (via `.env` ou env var):
 
@@ -501,7 +501,7 @@ O OpenCode suporta [NVIDIA NIM](https://build.nvidia.com) como provedor de infer
 | `termux-wake-lock` falha? | Instale `termux-api` (F-Droid) ou ignore — o wake lock não é estritamente necessário. |
 | O túnel caiu e não sobe de novo? | `opencode_tunnel_stop` primeiro, depois `opencode_tunnel` novamente (o stop é zombie-aware e limpa residuais por padrão). |
 | Preciso instalar algum túnel externo? | Não — o túnel é o service mode do próprio CLI (OpenTunnel). |
-| A senha vai na notificação ntfy? | Não — a notificação remota leva somente a URL pública. Senha e pairing link ficam nos handoffs locais (modo 600); o botão "Copiar senha" lê o handoff no toque. |
+| A senha vai na notificação ntfy? | **Sim** — a notificação traz URL + senha (tópico aleatório = credencial); o pairing link fica no handoff local |
 | Como limpar o DB/cache do opencode? | `limpar_opencode` (ou `bin/limpar-opencode.sh`) — para o serviço, remove o arquivo do DB e preserva auth/config/cache. Veja a seção [Referência](#referência). |
 | Preciso de API key da Anthropic? | Não necessariamente — use NVIDIA NIM (gratuito), OpenAI, ou outros provedores via `/connect`. Veja a seção [NVIDIA NIM](#nvidia-nim--modelos-gratuitos). |
 | Como usar NVIDIA NIM (gratuito)? | Obtenha API key em build.nvidia.com, use `/connect nvidia` no OpenCode ou configure `provider.nvidia` em `opencode.json`. |
