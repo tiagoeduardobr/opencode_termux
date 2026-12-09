@@ -82,7 +82,7 @@ sem `exec`. Fluxo:
 2. Define `OPENCODE_CONFIG` absoluto e `OPENCODE_DB` isolado por invocação
 3. Persiste o segredo do serviço fora do repo — escrita atômica `.tmp` → `chmod 600` → `mv -f`
 4. `service set password`/`env`/`remote true` → `service start` — sobe o daemon
-5. `pair --remote --yes` — gera o pairing link e a senha estável
+5. `pair --remote --yes` — gera o pairing link e a senha estável (pulável via `OPENCODE_SKIP_PAIR=1`; o wrapper pergunta [S/n] antes de lançar)
 6. Handoff dos 3 arquivos em `/tmp` (== `$PREFIX/tmp` do Termux, via `--shared-tmp`):
    `/tmp/opencode_tunnel_url.txt`, `/tmp/opencode_tunnel_pair.txt`,
    `/tmp/opencode_tunnel_password.txt` — todos `600`, escrita atômica

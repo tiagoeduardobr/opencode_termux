@@ -94,6 +94,31 @@ if [ ! -x "$SCRIPT_DIR/run-opentunnel.sh" ]; then
     exit 1
 fi
 
+# Pair opcional (08/12/2026): o pairing link e ONE-TIME (expira em 5 min e o
+# launcher o reemite a cada execucao) — restart de rotina nao precisa reemitir.
+# A pergunta so acontece com stdin de terminal: execucao nao-interativa NUNCA
+# pula (comportamento anterior preservado). O export garante que a decisao
+# atravessa o `proot-distro login` ate o launcher (OPENCODE_SKIP_PAIR).
+if [ -t 0 ]; then
+    printf '%s' "Executar pair --remote? [S/n] "
+    read -r PAIR_ANSWER || PAIR_ANSWER=""
+    case "$PAIR_ANSWER" in
+        n|N)
+            export OPENCODE_SKIP_PAIR=1
+            echo "[INFO] Pair será pulado nesta execução"
+            ;;
+        *)
+            # Default S (Enter/vazio): reforcado em 0 para a resposta vencer
+            # um OPENCODE_SKIP_PAIR=1 eventualmente vindo do .env/ambiente.
+            export OPENCODE_SKIP_PAIR=0
+            ;;
+    esac
+    unset PAIR_ANSWER
+else
+    # Nao-interativo: sem prompt e sem skip — mesmo se a var vier do ambiente.
+    export OPENCODE_SKIP_PAIR=0
+fi
+
 # Handoffs de uma execucao anterior produziriam falso-verde. Eles sao
 # removidos ANTES de subir o proot; o launcher os recria atomicamente em 600.
 rm -f "$HANDOFF_URL" "$HANDOFF_PAIR" "$HANDOFF_PASSWORD_FILE" "$PID_FILE" "$LOG_FILE" \
@@ -164,7 +189,17 @@ if ! [[ "$URL" =~ ^https://[A-Za-z0-9.-]+$ ]]; then
 fi
 case "$PAIR_LINK" in
     https://*/auth/connect/*) ;;
-    *) echo "[ERROR] Pairing link malformado."; rm -f "$PID_FILE"; exit 1 ;;
+    *)
+        # Com o pair pulado (OPENCODE_SKIP_PAIR=1), o handoff do pair contem a
+        # NOTA explicativa do launcher — nao um link (o anterior era one-time e
+        # ja expirou). Nesse caso o valor segue para a notificacao como nota;
+        # fora do skip, conteudo nao-URL continua sendo erro.
+        if [ "${OPENCODE_SKIP_PAIR:-0}" = "1" ]; then
+            echo "[INFO] Pairing link não disponível (pair pulado nesta execução; use a senha estável)."
+        else
+            echo "[ERROR] Pairing link malformado."; rm -f "$PID_FILE"; exit 1
+        fi
+        ;;
 esac
 
 if notify_local "$URL" "$PAIR_LINK"; then

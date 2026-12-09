@@ -1544,52 +1544,86 @@ fi
 # ---------------------------------------------------------------------------
 # 6) pair --remote --yes — URL publica + pairing link (reemitido a cada execucao)
 # ---------------------------------------------------------------------------
+#
+# O pairing link e ONE-TIME (expira em 5 min e cada `pair` reemite outro):
+# restarts de rotina NAO precisam reemitir o link. O wrapper Termux pergunta
+# [S/n] antes de lancar e repassa a decisao via OPENCODE_SKIP_PAIR=1; parear
+# de novo so e necessario para conectar um device/browser NOVO.
 
-log_info "Emitindo o pairing link (pair --remote --yes)..."
-# A saida vai para um arquivo (fora do repo) em vez de command substitution:
-# assim o `pair` e um filho direto do launcher e um SIGTERM durante a execucao
-# nao o orfa — o bash adia o trap ate o comando terminar.
-mkdir -p "$SECRET_DIR"
-chmod 700 "$SECRET_DIR" 2>/dev/null || true
-# ESCRITA ATOMICA (FIND-011): idem do `service start` — o comando escreve no
-# `.tmp` (600) e o `mv -f` publica o resultado (o redirect direto `>`
-# TRUNCA o arquivo pre-existente e PRESERVA o modo dele).
-PAIR_OUTPUT_TMP="$PAIR_OUTPUT_FILE.tmp"
-: > "$PAIR_OUTPUT_TMP"
-chmod 600 "$PAIR_OUTPUT_TMP"
-if ! run_critical "$OPENCODE_BIN" pair --remote --yes > "$PAIR_OUTPUT_TMP" 2>&1; then
-    log_error "pair --remote --yes falhou:"
-    # A saida bruta do `pair` pode conter o PAIRING LINK e
-    # o stderr do launcher pode acabar num log legivel por outros (FIND-003):
-    # o link e REDIGIDO antes de despejar. Sem `sed` (deny-list) — a redacao e
-    # feita em python3.
-    python3 - "$PAIR_OUTPUT_TMP" <<'PY' >&2
+if [ "${OPENCODE_SKIP_PAIR:-0}" = "1" ]; then
+    log_info "Pair pulado (OPENCODE_SKIP_PAIR=1)"
+    # Sem `pair` nao ha link novo de onde extrair o host: a URL publica e
+    # estavel (a route foi preservada e guardada no passo 4) e a fonte e o
+    # status da execucao anterior ($STATUS_FILE, linha `url=` — o arquivo NAO
+    # e removido no cleanup, FIND-015). Sem `sed` (deny-list): grep + expansao
+    # de parametro; o `|| true` e OBRIGATORIO (FIND-002) com `set -euo pipefail`.
+    PUBLIC_URL="$(grep '^url=' "$STATUS_FILE" 2>/dev/null | head -n1 || true)"
+    PUBLIC_URL="${PUBLIC_URL#url=}"
+    # Guard de consistencia (estrutura medida em 08/12/2026: o host publicado
+    # e `<route>.<dominio>`). Se o host nao comecar pela route ATUAL, o status
+    # esta STALE (a route foi regenerada) e a URL nao pode ser entregue como
+    # se fosse a do tunel que acabou de subir — falha rapida, sem parear.
+    case "$PUBLIC_URL" in
+        "https://$ROUTE_AFTER".*) : ;;
+        *)
+            log_error "OPENCODE_SKIP_PAIR=1 sem URL publica consistente (url do status: ${PUBLIC_URL:-<vazio>}; route atual: ${ROUTE_AFTER:-<vazia>})."
+            log_error "Rode UMA execucao sem OPENCODE_SKIP_PAIR para reemitir o pairing link e o status."
+            exit 1
+            ;;
+    esac
+    # O handoff do pair e gravado MESMO ASSIM (contrato dos 3 handoffs que o
+    # wrapper espera: url, pair, password — sem ele o wrapper esperaria 90s e
+    # falharia). O conteudo e a NOTA abaixo, nao um link: o link anterior era
+    # one-time e ja expirou. O wrapper reconhece a nota (ele proprio pediu o
+    # skip) e nao a valida como URL.
+    PAIR_LINK="pair pulado nesta execução (OPENCODE_SKIP_PAIR=1)"
+else
+    log_info "Emitindo o pairing link (pair --remote --yes)..."
+    # A saida vai para um arquivo (fora do repo) em vez de command substitution:
+    # assim o `pair` e um filho direto do launcher e um SIGTERM durante a execucao
+    # nao o orfa — o bash adia o trap ate o comando terminar.
+    mkdir -p "$SECRET_DIR"
+    chmod 700 "$SECRET_DIR" 2>/dev/null || true
+    # ESCRITA ATOMICA (FIND-011): idem do `service start` — o comando escreve no
+    # `.tmp` (600) e o `mv -f` publica o resultado (o redirect direto `>`
+    # TRUNCA o arquivo pre-existente e PRESERVA o modo dele).
+    PAIR_OUTPUT_TMP="$PAIR_OUTPUT_FILE.tmp"
+    : > "$PAIR_OUTPUT_TMP"
+    chmod 600 "$PAIR_OUTPUT_TMP"
+    if ! run_critical "$OPENCODE_BIN" pair --remote --yes > "$PAIR_OUTPUT_TMP" 2>&1; then
+        log_error "pair --remote --yes falhou:"
+        # A saida bruta do `pair` pode conter o PAIRING LINK e
+        # o stderr do launcher pode acabar num log legivel por outros (FIND-003):
+        # o link e REDIGIDO antes de despejar. Sem `sed` (deny-list) — a redacao e
+        # feita em python3.
+        python3 - "$PAIR_OUTPUT_TMP" <<'PY' >&2
 import re, sys
 data = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 sys.stdout.write(re.sub(r"/auth/connect/[A-Za-z0-9_-]+", "/auth/connect/<REDACTED>", data))
 PY
-    rm -f "$PAIR_OUTPUT_TMP"
-    exit 1
-fi
-mv -f "$PAIR_OUTPUT_TMP" "$PAIR_OUTPUT_FILE"
-# O pairing link NAO e impresso no stdout (FIND-013): ele e um segredo de uso
-# unico e o stdout do launcher pode acabar num log legivel por outros. O
-# handoff local ja o tem.
+        rm -f "$PAIR_OUTPUT_TMP"
+        exit 1
+    fi
+    mv -f "$PAIR_OUTPUT_TMP" "$PAIR_OUTPUT_FILE"
+    # O pairing link NAO e impresso no stdout (FIND-013): ele e um segredo de uso
+    # unico e o stdout do launcher pode acabar num log legivel por outros. O
+    # handoff local ja o tem.
 
-# O `|| true` e OBRIGATORIO (FIND-002): com `set -euo pipefail`, um `grep`
-# sem match devolve 1 e o pipeline inteiro devolve 1 — o `set -e` abortaria o
-# launcher ANTES do `if [ -z "$PAIR_LINK" ]`, com exit 1 mudo e sem
-# diagnostico. Com o `|| true` o pipeline devolve 0 e o branch de erro
-# (que da o diagnostico) fica ALCANCAVEL.
-PAIR_LINK="$(grep -oE 'https://[A-Za-z0-9.-]+/auth/connect/[A-Za-z0-9_-]+' "$PAIR_OUTPUT_FILE" | head -n1 || true)"
-if [ -z "$PAIR_LINK" ]; then
-    log_error "Nao foi possivel extrair o pairing link da saida do pair."
-    exit 1
+    # O `|| true` e OBRIGATORIO (FIND-002): com `set -euo pipefail`, um `grep`
+    # sem match devolve 1 e o pipeline inteiro devolve 1 — o `set -e` abortaria o
+    # launcher ANTES do `if [ -z "$PAIR_LINK" ]`, com exit 1 mudo e sem
+    # diagnostico. Com o `|| true` o pipeline devolve 0 e o branch de erro
+    # (que da o diagnostico) fica ALCANCAVEL.
+    PAIR_LINK="$(grep -oE 'https://[A-Za-z0-9.-]+/auth/connect/[A-Za-z0-9_-]+' "$PAIR_OUTPUT_FILE" | head -n1 || true)"
+    if [ -z "$PAIR_LINK" ]; then
+        log_error "Nao foi possivel extrair o pairing link da saida do pair."
+        exit 1
+    fi
+    # URL publica = o pairing link SEM o caminho `/auth/connect/<token>`. Sem
+    # `sed` (deny-list): o corte e feito em python3 e o link NUNCA vai pelo argv
+    # (ele passaria a ser visivel no `ps` — FIND-013).
+    PUBLIC_URL="$(printf '%s' "$PAIR_LINK" | python3 -c 'import sys; sys.stdout.write(sys.stdin.read().split("/auth/connect/", 1)[0])')"
 fi
-# URL publica = o pairing link SEM o caminho `/auth/connect/<token>`. Sem
-# `sed` (deny-list): o corte e feito em python3 e o link NUNCA vai pelo argv
-# (ele passaria a ser visivel no `ps` — FIND-013).
-PUBLIC_URL="$(printf '%s' "$PAIR_LINK" | python3 -c 'import sys; sys.stdout.write(sys.stdin.read().split("/auth/connect/", 1)[0])')"
 
 # ---------------------------------------------------------------------------
 # Handoffs (nomes fixos) + notificacao ntfy

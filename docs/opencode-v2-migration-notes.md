@@ -661,6 +661,10 @@ Casos mais relevantes:
 
 **Nota de versão (04/12/2026):** `.config/opencode/opencode-version.txt` driftou — o Gate 3 de uma validação anterior persistiu 2.4.4 — e foi regravado com a resolução real do registry: `npm view @opencode/cli@latest version` → **2.4.5**, mesma fonte do §4 do setup; o arquivo nunca carrega literal congelado.
 
+### 12.9 Prompt do pair (08/12/2026)
+
+O `pair --remote --yes` era reemitido a cada execução do launcher e o pairing link é **one-time** (expira em 5 min) — o link novo a cada restart confundia o usuário. O wrapper `bin/opencode-tunnel.sh` passou a perguntar `Executar pair --remote? [S/n]` antes de lançar (default **S**; stdin não-terminal não pergunta e não pula) e repassa a resposta via `OPENCODE_SKIP_PAIR=1`: o launcher pula o `pair` e, mesmo assim, grava o handoff do pair com nota explicativa — contrato dos 3 handoffs preservado (a URL pública vem do `status.txt` da execução anterior, com guard de consistência `<route>.<dominio>`; o wrapper não valida a nota como URL). A validação funcional é de device: o usuário responde `n` no próximo restart (o launcher não é re-executado para teste — reiniciaria o daemon da sessão ativa).
+
 ---
 
 ## Referências
