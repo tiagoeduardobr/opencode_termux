@@ -21,12 +21,33 @@ umask 077
 # Configuracao
 # ---------------------------------------------------------------------------
 
-# Binario do V2: o default e o canal `latest` (`opencode2-latest`), que possui
-# o subcomando `service` exigido pelo service mode deste launcher.
-OPENCODE_BIN="${OPENCODE_BIN:-opencode2-latest}"
-
 # Raiz do repo (path absoluto). O launcher vive na raiz do repo.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# .env do repo (SCRIPT_DIR): o proot-distro login NÃO propaga o ambiente do
+# Termux (fato medido 08/12/2026 — OPENCODE_TEST não atravessou). Restaura a
+# convenção do repo: scripts carregam .env de $SCRIPT_DIR.
+# SC1091 intencional: o .env é opcional e específico do device (não existe em clone novo) — fora da análise estática.
+# OPENCODE_SKIP_PAIR é a exceção: a decisão interativa do wrapper chega
+# EXPLICITAMENTE pela linha do proot (env OPENCODE_SKIP_PAIR=...) e NÃO vem do
+# .env — o guard abaixo restaura o valor recebido após o source.
+if [ -n "${OPENCODE_SKIP_PAIR+x}" ]; then
+    _open_skip_pair_prev="$OPENCODE_SKIP_PAIR"
+fi
+# shellcheck disable=SC1091
+if [ -f "$SCRIPT_DIR/.env" ]; then set -a; . "$SCRIPT_DIR/.env"; set +a; fi
+if [ -n "${_open_skip_pair_prev+x}" ]; then
+    OPENCODE_SKIP_PAIR="$_open_skip_pair_prev"
+else
+    unset OPENCODE_SKIP_PAIR
+fi
+unset _open_skip_pair_prev
+
+# Binario do V2: o default e o canal `latest` (`opencode2-latest`), que possui
+# o subcomando `service` exigido pelo service mode deste launcher.
+# Definido DEPOIS do .env (FIND-001): um OPENCODE_BIN no .env vence o default,
+# na mesma ordem do bin/opencode-tunnel-stop.sh, que carrega o .env antes.
+OPENCODE_BIN="${OPENCODE_BIN:-opencode2-latest}"
 
 # O daemon do service mode faz process.chdir($HOME) -> cwd /root -> o
 # opencode.json do projeto NUNCA e descoberto sozinho. OPENCODE_CONFIG precisa
@@ -60,7 +81,7 @@ STATUS_FILE="$SECRET_DIR/status.txt"
 # mode do V2 resolve `~/.local/share/opencode/opencode.db` — o DB padrao
 # compartilhado — e pode migrar/escrever fora do isolamento por invocacao que
 # este launcher garante.
-# O path e isolado por invocacao (default isolado por invocacao; override de `OPENCODE_TUNNEL_DB` via `.env` e lido pelo wrapper Termux — ex.: DB padrao para compartilhar sessoes).
+# O path e isolado por invocacao (default isolado por invocacao; override de `OPENCODE_TUNNEL_DB` via `.env` de $SCRIPT_DIR, carregado no startup acima — ex.: DB padrao para compartilhar sessoes).
 SERVICE_DB="${OPENCODE_TUNNEL_DB:-$SECRET_DIR/opencode.db}"
 
 # Log do proprio V2: o CLI do V2 loga o proprio argv em
@@ -609,9 +630,10 @@ resolve_server_password() {
 # TOPICO aleatorio (~32 chars base62, ~190 bits — generate_ntfy_topic) passa a
 # ser a credencial: quem o conhece le tudo, inclusive a senha. Trade-off
 # aceito (07/12/2026) para tirar a dependencia do handoff local como unico
-# canal da senha. O PAIRING LINK segue FORA do ntfy (URL longa de uso unico;
-# o pareamento e feito no device, onde o handoff local vive) — o corpo traz a
-# URL publica, a senha e um ponteiro para o handoff local (fallback).
+# canal da senha. REV. 09/12/2026 (pedido do usuario): o PAIRING LINK passa a
+# ir TAMBEM no corpo — o link ser ONE-TIME e expirar em ~5 min limitam a
+# exposicao; o TOPICO continua sendo a credencial (quem o conhece ja lia tudo,
+# inclusive o link).
 #
 # ENTREGA VERIFICADA (07/12/2026): o publish usa `curl -f` + `-w '%{http_code}'`;
 # HTTP 200 e logado como entregue; qualquer outro resultado e WARN. A falha
@@ -625,7 +647,7 @@ resolve_server_password() {
 # O CORPO da mensagem NUNCA vai para o log (o _log grava em arquivo 600) —
 # so o resultado HTTP e logado.
 notify_ntfy() {
-    local topic="$1" url="$2" password="$3"
+    local topic="$1" url="$2" password="$3" pair_link="$4"
     local body="" http_code=""
     if [ -z "$topic" ]; then
         log_warn "Topic do ntfy vazio — notificacao ntfy omitida"
@@ -641,8 +663,17 @@ Senha: ${password}"
         # envio — a mensagem sai SEM a senha e o handoff local e o fallback.
         log_warn "Senha do servidor vazia/indisponivel — notificacao ntfy SEM a senha (handoff local: \$PREFIX/tmp/opencode_tunnel_password.txt)"
     fi
-    body="${body}
-Pairing link: leia no device (\$PREFIX/tmp/opencode_tunnel_pair.txt)"
+    # REV. 09/12/2026 (pedido do usuario): o pairing link vai NO CORPO. Sem
+    # link (pair pulado via OPENCODE_SKIP_PAIR=1): texto explicito de
+    # nao-emitido — NUNCA um link stale de execucao anterior (one-time, ja
+    # expirou).
+    if [ -n "$pair_link" ]; then
+        body="${body}
+Pairing link (one-time, expira ~5 min): ${pair_link}"
+    else
+        body="${body}
+Pairing link: não emitido nesta execução (OPENCODE_SKIP_PAIR=1) — use a senha estável"
+    fi
     # `-f`: 4xx/5xx devolve RC != 0; `-w '%{http_code}'` imprime o codigo MESMO
     # em falha (`000` para erro de rede). O `|| true` mantem o launcher vivo.
     http_code="$(curl -s -f --max-time 10 -o /dev/null -w '%{http_code}' \
@@ -1677,8 +1708,22 @@ NTFY_TOPIC="$(resolve_ntfy_topic)"
 # se o arquivo nao existir, o cat falha silenciosamente (`|| true`, obrigatorio
 # com `set -e`) e a funcao envia SEM a senha (WARN dentro dela). O handoff
 # local segue como fallback.
-notify_ntfy "$NTFY_TOPIC" "$PUBLIC_URL" "$(cat "$SECRET_PASSWORD_FILE" 2>/dev/null || true)"
-log_info "Notificacao ntfy: URL publica + senha para o topic ALEATORIO '$NTFY_TOPIC' (persistido em $NTFY_TOPIC_FILE, 600) — o TOPICO e a credencial (rev. do FIND-001, 07/12/2026); pairing link segue so no handoff local; entrega verificada por HTTP."
+# MUDANCA 09/12/2026 (pedido do usuario): o pairing link passa a ir NO CORPO
+# TAMBEM. A fonte e o proprio `PAIR_LINK`, que o launcher ja tem em escopo
+# (o handoff $HANDOFF_PAIR e gravado dele). No skip, `PAIR_LINK` e a nota
+# "pair pulado nesta execução..." (nao um link); o booleano OPENCODE_SKIP_PAIR
+# — a MESMA condicao do branch do par acima — decide pelo VAZIO, que cai no
+# texto "nao emitido" da notify_ntfy (o link anterior era one-time e ja
+# expirou — envia-lo seria enganoso). No fluxo nao-skip, `PAIR_LINK` e SEMPRE
+# a URL extraida (o launcher aborta se a extracao falhar), entao o booleano
+# basta: nenhum string-matching no texto da nota (FIND-002).
+if [ "${OPENCODE_SKIP_PAIR:-0}" = "1" ]; then
+    PAIR_LINK_NTFY=""
+else
+    PAIR_LINK_NTFY="$PAIR_LINK"
+fi
+notify_ntfy "$NTFY_TOPIC" "$PUBLIC_URL" "$(cat "$SECRET_PASSWORD_FILE" 2>/dev/null || true)" "$PAIR_LINK_NTFY"
+log_info "Notificacao ntfy: URL publica + senha + pairing link para o topic ALEATORIO '$NTFY_TOPIC' (persistido em $NTFY_TOPIC_FILE, 600) — o TOPICO e a credencial (rev. do FIND-001, 07/12/2026); entrega verificada por HTTP."
 
 # GUARDA DE INTEGRIDADE (FIND-016): o config global versionado nao pode
 # terminar a execucao com a chave em claro. Se a chave em claro tiver sido

@@ -665,6 +665,14 @@ Casos mais relevantes:
 
 O `pair --remote --yes` era reemitido a cada execução do launcher e o pairing link é **one-time** (expira em 5 min) — o link novo a cada restart confundia o usuário. O wrapper `bin/opencode-tunnel.sh` passou a perguntar `Executar pair --remote? [S/n]` antes de lançar (default **S**; stdin não-terminal não pergunta e não pula) e repassa a resposta via `OPENCODE_SKIP_PAIR=1`: o launcher pula o `pair` e, mesmo assim, grava o handoff do pair com nota explicativa — contrato dos 3 handoffs preservado (a URL pública vem do `status.txt` da execução anterior, com guard de consistência `<route>.<dominio>`; o wrapper não valida a nota como URL). A validação funcional é de device: o usuário responde `n` no próximo restart (o launcher não é re-executado para teste — reiniciaria o daemon da sessão ativa).
 
+### 12.10 Pairing link no ntfy (09/12/2026)
+
+A pedido do usuário, o corpo da notificação ntfy passou a incluir também o pairing link (antes: URL + senha + um ponteiro para o handoff local). O link é **one-time** e expira em ~5 min — é útil se lido imediatamente; se expirar, re-rodar `opencode_tunnel` respondendo S. O modelo de ameaça não muda: o tópico aleatório continua sendo a credencial (decisão 07/12/2026) — quem o conhece já lia tudo, inclusive o link.
+
+### 12.11 Ambiente não propaga pelo proot-distro; launcher carrega .env (08/12/2026)
+
+**Fato medido (08/12/2026):** `OPENCODE_TEST=123 proot-distro login ubuntu -- env | grep OPENCODE_TEST` não imprimiu nada — o `proot-distro login` **descarta** o ambiente do Termux. **Sintoma:** o `OPENCODE_TUNNEL_DB` definido no `.env` do repo (ex.: apontando para o DB padrão, decisão 07/12/2026) nunca chegou ao launcher/daemon — o wrapper até carregava o `.env` e exportava a variável, mas o export morria no login do proot; sem a variável, o daemon abriu o DB isolado do túnel (`$SECRET_DIR/opencode.db`) em vez do padrão configurado. **Fix:** o `run-opentunnel.sh` passou a carregar o `.env` de `$SCRIPT_DIR` no startup (restaurando a convenção do repo — scripts carregam `.env` de `$SCRIPT_DIR`), e a decisão interativa `OPENCODE_SKIP_PAIR` — que **não** vem do `.env` — passou a ser injetada explicitamente na linha do proot pelo wrapper (`env OPENCODE_SKIP_PAIR=...` antes do `bash -c`), único canal garantido até o launcher.
+
 ---
 
 ## Referências

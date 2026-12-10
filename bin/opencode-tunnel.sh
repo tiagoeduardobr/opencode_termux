@@ -36,14 +36,16 @@ URL pública: ${url}
 Pairing link (expira em 5 min): ${pair_link}
 Acesso: use a senha estável (botão Copiar senha) ou o pairing link acima."
 
-    # O launcher T14 ja envia a notificacao ntfy com SOMENTE a URL publica e
-    # um ponteiro para o handoff local. O wrapper nao envia ntfy: o topic
-    # aleatorio vive no proot e nao e acessivel pelo Termux; duplicar a
-    # mensagem tambem aumentaria a exposicao remota.
+    # Politica vigente (decisao 07/12/2026, rev. 09/12/2026): o launcher envia
+    # a notificacao ntfy com a URL publica, a SENHA e o pairing link one-time
+    # (~5 min) — o TOPICO aleatorio e a credencial (quem o conhece ja lia
+    # tudo). Os handoffs locais em $PREFIX/tmp seguem como FALLBACK (url, pair
+    # e senha), e a notificacao local abaixo e outro canal local.
     #
-    # REGRA DE OURO: senha e pairing link NUNCA saem por canal remoto.
-    # A senha fica somente no canal local e e lida do handoff no momento da
-    # acao do botao; ela nunca aparece no argv deste wrapper.
+    # O wrapper NAO envia ntfy: o topic aleatorio vive no proot e nao e
+    # acessivel pelo Termux; duplicar a mensagem so aumentaria a exposicao.
+    # A senha usada pelo botao e lida do handoff no momento da acao e nunca
+    # aparece no argv deste wrapper.
     printf '%s' "$content" | timeout 10 termux-notification \
         --id opencode-opentunnel \
         --title "OpenCode exposto à internet" \
@@ -97,8 +99,11 @@ fi
 # Pair opcional (08/12/2026): o pairing link e ONE-TIME (expira em 5 min e o
 # launcher o reemite a cada execucao) — restart de rotina nao precisa reemitir.
 # A pergunta so acontece com stdin de terminal: execucao nao-interativa NUNCA
-# pula (comportamento anterior preservado). O export garante que a decisao
-# atravessa o `proot-distro login` ate o launcher (OPENCODE_SKIP_PAIR).
+# pula (comportamento anterior preservado). A decisao NAO vem do .env: o
+# `proot-distro login` NAO propaga o ambiente do Termux (fato medido
+# 08/12/2026 — OPENCODE_TEST nao atravessou), entao o export e REFORÇADO na
+# LINHA do proot com `env OPENCODE_SKIP_PAIR=...` (injecao explicita antes do
+# `bash -c` — o unico canal garantido ate o launcher).
 if [ -t 0 ]; then
     printf '%s' "Executar pair --remote? [S/n] "
     read -r PAIR_ANSWER || PAIR_ANSWER=""
@@ -134,9 +139,14 @@ echo "[INFO] Iniciando proot + OpenTunnel..."
 echo "[INFO] Projeto: $PROJECT_DIR"
 echo "[INFO] Log: $LOG_FILE"
 
+# OPENCODE_SKIP_PAIR na LINHA do proot (não via export): o `proot-distro login`
+# NÃO propaga o ambiente do Termux (fato medido 08/12/2026 — OPENCODE_TEST não
+# atravessou); a injeção `env VAR=valor` antes do `bash -c` garante que a
+# decisão interativa chegue ao launcher.
 # SC2016 intencional: aspas simples preservam $1 para o bash -c INTERNO do proot (o path real chega via `_ "$SCRIPT_DIR"`).
 # shellcheck disable=SC2016
-nohup proot-distro login ubuntu --shared-tmp -- bash -c '
+nohup proot-distro login ubuntu --shared-tmp -- \
+    env OPENCODE_SKIP_PAIR="${OPENCODE_SKIP_PAIR:-0}" bash -c '
   cd "$1" && exec ./run-opentunnel.sh
 ' _ "$SCRIPT_DIR" </dev/null >"$LOG_FILE" 2>&1 &
 PROOT_PID=$!
