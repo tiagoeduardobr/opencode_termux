@@ -99,8 +99,11 @@ fi
 # Pair opcional (08/12/2026): o pairing link e ONE-TIME (expira em 5 min e o
 # launcher o reemite a cada execucao) — restart de rotina nao precisa reemitir.
 # A pergunta so acontece com stdin de terminal: execucao nao-interativa NUNCA
-# pula (comportamento anterior preservado). O export garante que a decisao
-# atravessa o `proot-distro login` ate o launcher (OPENCODE_SKIP_PAIR).
+# pula (comportamento anterior preservado). A decisao NAO vem do .env: o
+# `proot-distro login` NAO propaga o ambiente do Termux (fato medido
+# 08/12/2026 — OPENCODE_TEST nao atravessou), entao o export e REFORÇADO na
+# LINHA do proot com `env OPENCODE_SKIP_PAIR=...` (injecao explicita antes do
+# `bash -c` — o unico canal garantido ate o launcher).
 if [ -t 0 ]; then
     printf '%s' "Executar pair --remote? [S/n] "
     read -r PAIR_ANSWER || PAIR_ANSWER=""
@@ -136,9 +139,14 @@ echo "[INFO] Iniciando proot + OpenTunnel..."
 echo "[INFO] Projeto: $PROJECT_DIR"
 echo "[INFO] Log: $LOG_FILE"
 
+# OPENCODE_SKIP_PAIR na LINHA do proot (não via export): o `proot-distro login`
+# NÃO propaga o ambiente do Termux (fato medido 08/12/2026 — OPENCODE_TEST não
+# atravessou); a injeção `env VAR=valor` antes do `bash -c` garante que a
+# decisão interativa chegue ao launcher.
 # SC2016 intencional: aspas simples preservam $1 para o bash -c INTERNO do proot (o path real chega via `_ "$SCRIPT_DIR"`).
 # shellcheck disable=SC2016
-nohup proot-distro login ubuntu --shared-tmp -- bash -c '
+nohup proot-distro login ubuntu --shared-tmp -- \
+    env OPENCODE_SKIP_PAIR="${OPENCODE_SKIP_PAIR:-0}" bash -c '
   cd "$1" && exec ./run-opentunnel.sh
 ' _ "$SCRIPT_DIR" </dev/null >"$LOG_FILE" 2>&1 &
 PROOT_PID=$!

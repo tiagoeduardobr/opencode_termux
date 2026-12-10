@@ -21,12 +21,33 @@ umask 077
 # Configuracao
 # ---------------------------------------------------------------------------
 
-# Binario do V2: o default e o canal `latest` (`opencode2-latest`), que possui
-# o subcomando `service` exigido pelo service mode deste launcher.
-OPENCODE_BIN="${OPENCODE_BIN:-opencode2-latest}"
-
 # Raiz do repo (path absoluto). O launcher vive na raiz do repo.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# .env do repo (SCRIPT_DIR): o proot-distro login NÃO propaga o ambiente do
+# Termux (fato medido 08/12/2026 — OPENCODE_TEST não atravessou). Restaura a
+# convenção do repo: scripts carregam .env de $SCRIPT_DIR.
+# SC1091 intencional: o .env é opcional e específico do device (não existe em clone novo) — fora da análise estática.
+# OPENCODE_SKIP_PAIR é a exceção: a decisão interativa do wrapper chega
+# EXPLICITAMENTE pela linha do proot (env OPENCODE_SKIP_PAIR=...) e NÃO vem do
+# .env — o guard abaixo restaura o valor recebido após o source.
+if [ -n "${OPENCODE_SKIP_PAIR+x}" ]; then
+    _open_skip_pair_prev="$OPENCODE_SKIP_PAIR"
+fi
+# shellcheck disable=SC1091
+if [ -f "$SCRIPT_DIR/.env" ]; then set -a; . "$SCRIPT_DIR/.env"; set +a; fi
+if [ -n "${_open_skip_pair_prev+x}" ]; then
+    OPENCODE_SKIP_PAIR="$_open_skip_pair_prev"
+else
+    unset OPENCODE_SKIP_PAIR
+fi
+unset _open_skip_pair_prev
+
+# Binario do V2: o default e o canal `latest` (`opencode2-latest`), que possui
+# o subcomando `service` exigido pelo service mode deste launcher.
+# Definido DEPOIS do .env (FIND-001): um OPENCODE_BIN no .env vence o default,
+# na mesma ordem do bin/opencode-tunnel-stop.sh, que carrega o .env antes.
+OPENCODE_BIN="${OPENCODE_BIN:-opencode2-latest}"
 
 # O daemon do service mode faz process.chdir($HOME) -> cwd /root -> o
 # opencode.json do projeto NUNCA e descoberto sozinho. OPENCODE_CONFIG precisa
@@ -60,7 +81,7 @@ STATUS_FILE="$SECRET_DIR/status.txt"
 # mode do V2 resolve `~/.local/share/opencode/opencode.db` — o DB padrao
 # compartilhado — e pode migrar/escrever fora do isolamento por invocacao que
 # este launcher garante.
-# O path e isolado por invocacao (default isolado por invocacao; override de `OPENCODE_TUNNEL_DB` via `.env` e lido pelo wrapper Termux — ex.: DB padrao para compartilhar sessoes).
+# O path e isolado por invocacao (default isolado por invocacao; override de `OPENCODE_TUNNEL_DB` via `.env` de $SCRIPT_DIR, carregado no startup acima — ex.: DB padrao para compartilhar sessoes).
 SERVICE_DB="${OPENCODE_TUNNEL_DB:-$SECRET_DIR/opencode.db}"
 
 # Log do proprio V2: o CLI do V2 loga o proprio argv em

@@ -204,7 +204,12 @@ Lista completa: `opencode.json` permission.skill.
   pelo Android quando o processo termina.
   → Detalhes: `docs/termux/termux-notification.md`
 - **`.env` loading**: Scripts carregam `.env` de `$SCRIPT_DIR` (raiz do repo), não do CWD.
-  O `run-opentunnel.sh` dentro do proot também carrega do CWD (que é o mesmo dir).
+  O launcher `run-opentunnel.sh` TAMBÉM carrega o `.env` de `$SCRIPT_DIR`: o
+  `proot-distro login` NÃO propaga o ambiente do Termux (fato medido 08/12/2026 —
+  `OPENCODE_TEST=123 proot-distro login ubuntu -- env | grep OPENCODE_TEST` não
+  imprimiu nada). `OPENCODE_SKIP_PAIR` (decisão interativa do wrapper) é a
+  exceção: chega explicitamente pela linha do proot (`env OPENCODE_SKIP_PAIR=...`),
+  não pelo `.env`.
 - **`.config/opencode/.gitignore`**: Ignora `node_modules`, `bun.lock` e o
   próprio `.gitignore` — intencional (mantém package.json/lock versionados,
   exclui node_modules). O arquivo é **local-only**: **não versionado e
