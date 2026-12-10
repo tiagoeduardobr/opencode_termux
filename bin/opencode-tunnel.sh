@@ -36,14 +36,16 @@ URL pública: ${url}
 Pairing link (expira em 5 min): ${pair_link}
 Acesso: use a senha estável (botão Copiar senha) ou o pairing link acima."
 
-    # O launcher T14 ja envia a notificacao ntfy com SOMENTE a URL publica e
-    # um ponteiro para o handoff local. O wrapper nao envia ntfy: o topic
-    # aleatorio vive no proot e nao e acessivel pelo Termux; duplicar a
-    # mensagem tambem aumentaria a exposicao remota.
+    # Politica vigente (decisao 07/12/2026, rev. 09/12/2026): o launcher envia
+    # a notificacao ntfy com a URL publica, a SENHA e o pairing link one-time
+    # (~5 min) — o TOPICO aleatorio e a credencial (quem o conhece ja lia
+    # tudo). Os handoffs locais em $PREFIX/tmp seguem como FALLBACK (url, pair
+    # e senha), e a notificacao local abaixo e outro canal local.
     #
-    # REGRA DE OURO: senha e pairing link NUNCA saem por canal remoto.
-    # A senha fica somente no canal local e e lida do handoff no momento da
-    # acao do botao; ela nunca aparece no argv deste wrapper.
+    # O wrapper NAO envia ntfy: o topic aleatorio vive no proot e nao e
+    # acessivel pelo Termux; duplicar a mensagem so aumentaria a exposicao.
+    # A senha usada pelo botao e lida do handoff no momento da acao e nunca
+    # aparece no argv deste wrapper.
     printf '%s' "$content" | timeout 10 termux-notification \
         --id opencode-opentunnel \
         --title "OpenCode exposto à internet" \

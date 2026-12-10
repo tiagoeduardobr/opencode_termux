@@ -86,7 +86,7 @@ sem `exec`. Fluxo:
 6. Handoff dos 3 arquivos em `/tmp` (== `$PREFIX/tmp` do Termux, via `--shared-tmp`):
    `/tmp/opencode_tunnel_url.txt`, `/tmp/opencode_tunnel_pair.txt`,
    `/tmp/opencode_tunnel_password.txt` — todos `600`, escrita atômica
-7. Notificação ntfy com a URL pública + a senha (tópico aleatório persistido em `$SECRET_DIR/ntfy-topic` — o tópico é a credencial; decisão 07/12/2026); pairing link fica só no handoff local, que segue como fallback
+7. Notificação ntfy com a URL pública + a senha + o pairing link (one-time, expira ~5 min — útil se lido imediatamente; se expirar, re-rodar `opencode_tunnel` respondendo S) (tópico aleatório persistido em `$SECRET_DIR/ntfy-topic` — o tópico é a credencial; decisão 07/12/2026)
 8. Route persistida fora do repo (`$SECRET_DIR/route`): a URL pública não muda entre execuções; o `service.json` (senha em texto claro) é removido no cleanup
 
 Variáveis (via `.env` ou env var):
