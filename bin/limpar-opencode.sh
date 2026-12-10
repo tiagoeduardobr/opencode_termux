@@ -38,8 +38,9 @@
 #     este script NUNCA mata o servidor em producao — para-lo e acao do
 #     usuario (`opencode_tunnel_stop`). So a flag explicita `--force-live-db`
 #     assume o risco.
-#   - Servico do V2 ainda no ar (inclui o V2 standalone `opencode2 serve`):
-#     o DB nao pode ser removido com o daemon vivo.
+#   - Qualquer processo do V2/V1 no ar (service mode `.l2s.opencode* serve
+#     --service`, standalone `opencode2 serve` ou o binario legado `opencode`,
+#     que usa o MESMO DB): o DB nao pode ser removido com o daemon vivo.
 #   - A varredura de residuais (`ps`) nao pode ser executada/validada: sem
 #     varredura nao ha prova de que o servico parou.
 #
@@ -53,8 +54,23 @@ umask 077
 
 # --- Configuracao ------------------------------------------------------------
 
+# Raiz do repo (o script vive em <repo>/bin/).
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+
+# `.env` do repo: o `proot-distro login` NAO propaga o ambiente do Termux
+# (fato medido 08/12/2026 — docs/opencode-v2-migration-notes.md §12.11).
+# Carregar o `.env` aqui restaura a convencao do repo e garante que o
+# `OPENCODE_TUNNEL_DB` (decisao 07/12/2026: tunel e TUI compartilham o DB)
+# defina o alvo efetivo da limpeza.
+# SC1091 intencional: o .env e opcional e especifico do device (nao existe em
+# clone novo) — fora da analise estatica.
+# shellcheck disable=SC1091
+if [ -f "$REPO_DIR/.env" ]; then set -a; . "$REPO_DIR/.env"; set +a; fi
+
 # Binario do V2. O subcomando `service` so existe a partir da versao 2 — por
-# isso o default e `opencode2-latest`.
+# isso o default e `opencode2-latest`. Definido DEPOIS do `.env`: um
+# `OPENCODE_BIN` no .env vence o default (mesma ordem do
+# bin/opencode-tunnel-stop.sh, que carrega o .env antes).
 # Apos a migracao o default passa a ser `opencode`.
 OPENCODE_BIN="${OPENCODE_BIN:-opencode2-latest}"
 
@@ -64,8 +80,19 @@ OPENCODE_BIN="${OPENCODE_BIN:-opencode2-latest}"
 # o V2 standalone (`opencode2 serve` / `opencode2-latest serve`).
 RESIDUAL_PATTERN="[s]erve --service|[o]pencode2 serve|[o]pencode2-latest serve"
 
-# Raiz do repo (o script vive em <repo>/bin/).
-REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# Gate do servidor em producao: QUALQUER processo do V2 — e o binario LEGADO
+# `opencode` (V1), que usa o MESMO `~/.local/share/opencode/opencode.db`
+# (docs/opencode-v2-migration-notes.md §6) e cujo servidor web em producao
+# tambem segura o DB. O primeiro token e ANCHORADO no campo de comando (args)
+# para nao casar substring solta em args de outros processos (ex.: um
+# `tail -f /root/Projetos/opencode_termux/...` NAO pode disparar o gate):
+#   - primeiro token = binario do V2/V1 em qualquer path — inclui o daemon do
+#     service mode, cujo path termina em `.l2s.opencode*` — ou `opencode2`,
+#     `opencode2-latest` e o legado `opencode` (bare ou via path);
+#   - OU o cmdline contem `serve --service` (service mode; por SUBSTRING de
+#     proposito — fail-closed: um abort espurio nao causa dano, basta rodar
+#     de novo).
+V2_PATTERN='^[[:space:]]*[0-9]+[[:space:]]+([^[:space:]]*/)?(\.l2s\.opencode[^[:space:]]*|opencode2(-latest)?|opencode)([[:space:]]|$)|(^|[[:space:]])serve[[:space:]]+--service([[:space:]]|$)'
 
 # HOME pode estar indefinido: a resolucao e verificada antes de qualquer uso.
 HOME_DIR="${HOME:-}"
@@ -76,8 +103,6 @@ fi
 
 OC_DATA="$HOME_DIR/.local/share/opencode"
 OC_DB="$OC_DATA/opencode.db"
-OC_WAL="$OC_DB-wal"
-OC_SHM="$OC_DB-shm"
 OC_LOG="$OC_DATA/log/opencode.log"
 OC_TOOL="$OC_DATA/tool-output"
 OC_SNAPSHOT="$OC_DATA/snapshot"
@@ -117,9 +142,14 @@ REMOVIDOS=()
 PRESERVADOS=()
 SERVICE_JSON_REMOVED="false"
 DB_RECRIADO=""
-# DB EFETIVO: com `OPENCODE_DB` exportado, o V2 grava o DB em OUTRO path —
-# o `stats` recria o DB la, e nao no caminho padrao.
-DB_EFFECTIVE="${OPENCODE_DB:-$OC_DB}"
+# DB EFETIVO: o V2 grava/recria o DB no path que ELE usa — precedencia:
+# OPENCODE_DB (exportado dentro do proot) > OPENCODE_TUNNEL_DB (do `.env` do
+# repo; decisao 07/12/2026: tunel e TUI compartilham o DB) > DB padrao.
+# A REMOCAO e a recriacao do teste funcional operam NESTE path (o alvo real).
+DB_EFFECTIVE="${OPENCODE_DB:-${OPENCODE_TUNNEL_DB:-$OC_DB}}"
+# WAL/SHM derivam do path do DB: a geracao e sempre do DB EFETIVO.
+DB_EFF_WAL="$DB_EFFECTIVE-wal"
+DB_EFF_SHM="$DB_EFFECTIVE-shm"
 
 # --- Saida -------------------------------------------------------------------
 
@@ -150,6 +180,10 @@ Codigos de saida:
 Variaveis de ambiente:
   OPENCODE_BIN        binario do V2 (default: opencode2-latest; apos a
                       migracao o default passa a ser `opencode`)
+  OPENCODE_DB         DB efetivo quando exportado dentro do proot (maior
+                      precedencia — vence o OPENCODE_TUNNEL_DB)
+  OPENCODE_TUNNEL_DB  DB alvo definido no `.env` do repo (o V2 do tunel
+                      compartilha este DB; default: DB padrao)
   OPENCODE_BACKUP_FILE  caminho do backup a citar no relatorio (override)
   LIMPAR_SNAPSHOTS    1 = tambem remove os snapshots (default: 0)
 EOF
@@ -216,7 +250,7 @@ cleanup() {
         # que ele nao tocou) e a saida e anormal (no fluxo normal o script
         # decide o estado final e o reporta).
         if [ "$DB_REMOCAO_INICIADA" = "true" ] && [ "$rc" -ne 0 ]; then
-            rm -f "$OC_DB" "$OC_WAL" "$OC_SHM" 2>/dev/null || true
+            rm -f "$DB_EFFECTIVE" "$DB_EFF_WAL" "$DB_EFF_SHM" 2>/dev/null || true
         fi
         rm -f "$STATS_OUT_FILE" 2>/dev/null || true
     fi
@@ -304,6 +338,33 @@ check_version() {
     return 0
 }
 
+# Varredura de processos FAIL-CLOSED (usada por `stop_service` e pelo gate do
+# servidor em producao): imprime as linhas de `ps -eo pid,args` que casam com
+# o padrao estendido `$1`, EXCLUINDO shells e proot (o cmdline HERDADO de
+# `bash -c`/`$(...)` contem o literal do comando e seria falso positivo).
+# `ps` ausente, `ps` falhando ou saida vazia → rc=1 (uma varredura que nao
+# rodou NAO pode ser lida como "nenhum processo").
+scan_procs() {
+    local pattern="$1" ps_out ps_rc
+    if ! command -v ps >/dev/null 2>&1; then
+        log ERROR "'ps' nao encontrado no PATH — a varredura de processos NAO pode rodar (fail-closed)."
+        return 1
+    fi
+    ps_out="$(ps -eo pid,args 2>/dev/null)"
+    ps_rc=$?
+    if [ "$ps_rc" -ne 0 ]; then
+        log ERROR "'ps -eo pid,args' falhou (rc=$ps_rc) — a varredura de processos NAO pode rodar (fail-closed)."
+        return 1
+    fi
+    if [ -z "${ps_out//[[:space:]]/}" ]; then
+        log ERROR "'ps -eo pid,args' devolveu saida vazia — a varredura NAO pode ser confiada (fail-closed)."
+        return 1
+    fi
+    printf '%s\n' "$ps_out" \
+        | grep -vE "^[[:space:]]*[0-9]+[[:space:]]+(bash|sh|dash|zsh|ksh|proot)[[:space:]]" \
+        | grep -E "$pattern" || true
+}
+
 # Para o servico background do V2 e CONFIRMA que nenhum daemon ficou no ar
 # (fail-closed: com o servico vivo, remover o DB corromperia o estado).
 #
@@ -316,30 +377,14 @@ check_version() {
 # `ps` falhando ou com saida vazia, o gate ABORTA (fail-closed) — uma
 # varredura que nao rodou nao pode ser lida como "nenhum residual".
 stop_service() {
-    local rc=0 pids ps_out ps_rc stop_out
+    local rc=0 pids scan_out stop_out
     # A saida do `service stop` e CAPTURADA (antes era descartada): ela e o
     # diagnostico de por que a parada canonica falhou.
     stop_out="$("$OPENCODE_BIN" service stop 2>&1)" || rc=$?
     sleep 1
 
-    if ! command -v ps >/dev/null 2>&1; then
-        log ERROR "'ps' nao encontrado no PATH — a varredura de residuais NAO pode rodar (fail-closed)."
-        return 1
-    fi
-    ps_out="$(ps -eo pid,args 2>/dev/null)"
-    ps_rc=$?
-    if [ "$ps_rc" -ne 0 ]; then
-        log ERROR "'ps -eo pid,args' falhou (rc=$ps_rc) — a varredura de residuais NAO pode rodar (fail-closed)."
-        return 1
-    fi
-    if [ -z "${ps_out//[[:space:]]/}" ]; then
-        log ERROR "'ps -eo pid,args' devolveu saida vazia — a varredura de residuais NAO pode ser confiada (fail-closed)."
-        return 1
-    fi
-
-    pids="$(printf '%s\n' "$ps_out" \
-        | grep -vE "^[[:space:]]*[0-9]+[[:space:]]+(bash|sh|dash|zsh|ksh|proot)[[:space:]]" \
-        | grep -E "$RESIDUAL_PATTERN" \
+    scan_out="$(scan_procs "$RESIDUAL_PATTERN")" || return 1
+    pids="$(printf '%s\n' "$scan_out" \
         | grep -oE "^[[:space:]]*[0-9]+" \
         | tr -d "[:blank:]" \
         | tr '\n' ' ')"
@@ -386,15 +431,16 @@ remove_service_json() {
     return 0
 }
 
-# Remocao do DB por ARQUIVO (o subcomando `db` nao existe no V2). O WAL e o SHM
-# sao da MESMA geracao do DB: ficam para tras, um WAL vivo seria reaplicado
-# sobre um DB recriado (estado misto).
+# Remocao do DB por ARQUIVO (o subcomando `db` nao existe no V2). O alvo e o
+# DB EFETIVO (o que o V2 realmente usa — OPENCODE_DB/OPENCODE_TUNNEL_DB). O
+# WAL e o SHM sao da MESMA geracao do DB: ficam para tras, um WAL vivo seria
+# reaplicado sobre um DB recriado (estado misto).
 remove_db() {
     local removed=0 f
     # A remocao COMECOU: se o script for interrompido agora, o trap normaliza
-    # a geracao parcial (remove db/-wal/-shm juntos).
+    # a geracao parcial (remove db/-wal/-shm do DB EFETIVO juntos).
     DB_REMOCAO_INICIADA="true"
-    for f in "$OC_DB" "$OC_WAL" "$OC_SHM"; do
+    for f in "$DB_EFFECTIVE" "$DB_EFF_WAL" "$DB_EFF_SHM"; do
         if [ -e "$f" ]; then
             if rm -f "$f" 2>/dev/null; then
                 REMOVIDOS+=("$f")
@@ -406,9 +452,9 @@ remove_db() {
         fi
     done
     if [ "$removed" -gt 0 ]; then
-        log OK "DB removido por arquivo ($removed arquivo(s): opencode.db, -wal, -shm)."
+        log OK "DB removido por arquivo ($removed arquivo(s) em $DB_EFFECTIVE)."
     else
-        log INFO "DB ausente ($OC_DB) — nada a remover."
+        log INFO "DB ausente ($DB_EFFECTIVE) — nada a remover."
     fi
     return 0
 }
@@ -469,6 +515,11 @@ limpar_cache() {
 # MEDIDO: `stats` autostarta o servico background e recria o `service.json` —
 # por isso o cleanup (stop + remocao do service.json) roda DEPOIS do teste.
 #
+# O CLI do V2 le `OPENCODE_DB` (NAO le `OPENCODE_TUNNEL_DB`): a invocacao
+# abaixo exporta OPENCODE_DB="$DB_EFFECTIVE" SO para o `stats`, para o DB
+# vazio ser recriado no MESMO path em que a remocao ocorreu (a recriacao no
+# path padrao deixaria o alvo antigo para tras e o relatorio mentiria).
+#
 # FIND-008: a posse e marcada ANTES do comando (o `stats` pode autostartar o
 # daemon) e o comando roda em BACKGROUND + `wait` — o `wait` e interrompivel
 # pelo trap, enquanto uma command substitution em foreground POSTPAGA o trap
@@ -481,7 +532,7 @@ teste_funcional() {
     SERVICE_TOCADO="true"
     SERVICE_JSON_OWNED="true"
     STATS_OUT_FILE="${TMPDIR:-/tmp}/limpar-opencode-stats.$$.log"
-    "$OPENCODE_BIN" stats >"$STATS_OUT_FILE" 2>&1 &
+    OPENCODE_DB="$DB_EFFECTIVE" "$OPENCODE_BIN" stats >"$STATS_OUT_FILE" 2>&1 &
     stats_pid=$!
     wait "$stats_pid"
     rc=$?
@@ -516,7 +567,7 @@ log INFO "Alvo da limpeza:"
 log INFO "  HOME          = $HOME_DIR"
 log INFO "  DB            = $OC_DB"
 if [ "$DB_EFFECTIVE" != "$OC_DB" ]; then
-    log WARN "  DB EFETIVO    = $DB_EFFECTIVE (OPENCODE_DB exportado — o V2 grava/recria o DB NESTE path)"
+    log WARN "  DB EFETIVO    = $DB_EFFECTIVE (OPENCODE_DB exportado ou OPENCODE_TUNNEL_DB do .env — o V2 grava/recria o DB NESTE path)"
 fi
 log INFO "  service.json  = $SERVICE_JSON"
 log INFO "  credenciais   = $AUTH_JSON, $ACCOUNT_JSON (PRESERVADAS)"
@@ -543,19 +594,20 @@ fi
 # mata o servidor em producao — para-lo e acao do usuario
 # (`opencode_tunnel_stop`). Fail-closed: aborta com rc=1; so a flag explicita
 # `--force-live-db` assume o risco.
+#
+# MEDIDO (10/12/2026): `pgrep -x opencode` era CEGO para o daemon do service
+# mode — o `comm` do processo e `.l2s.opencode00` (farm `/.l2s/` do V2) e o
+# cmdline e `/.l2s/.l2s.opencode0002.0002 serve --service`; no device o
+# `pgrep -x opencode` retornava rc=1 (nada) com o daemon VIVO. A deteccao
+# passou a usar a mesma via de `ps -eo pid,args` do `stop_service`, que
+# funciona porque o cmdline contem `serve --service` (ou o path do binario).
 SRV_PIDS=""
-if ! command -v pgrep >/dev/null 2>&1; then
-    log ERROR "'pgrep' nao encontrado no PATH — a deteccao do servidor em producao NAO pode rodar (fail-closed)."
-    exit 1
-fi
-SRV_PIDS="$(pgrep -x opencode 2>/dev/null)"
-SRV_PGREP_RC=$?
-if [ "$SRV_PGREP_RC" -ge 2 ]; then
-    log ERROR "'pgrep -x opencode' falhou (rc=$SRV_PGREP_RC) — a deteccao do servidor em producao NAO pode ser confiada (fail-closed)."
-    exit 1
-fi
-SRV_PIDS="$(printf '%s' "$SRV_PIDS" | tr '\n' ' ')"
 SRV_VIVO="false"
+SRV_SCAN="$(scan_procs "$V2_PATTERN")" || exit 1
+SRV_PIDS="$(printf '%s\n' "$SRV_SCAN" \
+    | grep -oE "^[[:space:]]*[0-9]+" \
+    | tr -d "[:blank:]" \
+    | tr '\n' ' ')"
 if [ -n "${SRV_PIDS// /}" ]; then
     SRV_VIVO="true"
 fi
@@ -616,8 +668,9 @@ log INFO "Teste funcional pos-limpeza ('$OPENCODE_BIN stats')..."
 teste_funcional
 
 # O `stats` recria o DB (vazio) no caminho que o V2 usa: o caminho padrao
-# (`$OC_DB`) ou o `OPENCODE_DB` exportado (`$DB_EFFECTIVE`) — o path REAL e
-# o que o relatorio informa (observacao do review).
+# (`$OC_DB`) ou o DB efetivo (`OPENCODE_DB` exportado / `OPENCODE_TUNNEL_DB`
+# do .env — `$DB_EFFECTIVE`); o path REAL e o que o relatorio informa
+# (observacao do review).
 if [ -f "$DB_EFFECTIVE" ]; then
     DB_RECRIADO="$(du -h "$DB_EFFECTIVE" 2>/dev/null | cut -f1)"
     log INFO "O teste funcional recriou um DB VAZIO em $DB_EFFECTIVE ($DB_RECRIADO) — os dados antigos foram removidos."

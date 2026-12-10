@@ -423,7 +423,8 @@ Variáveis (via `.env` ou env var):
 | `OPENCODE_BIN` | `opencode2-latest` | Binário do OpenCode 2 (`service` só existe a partir da versão 2) |
 | `OPENCODE_BACKUP_FILE` | — | Caminho do backup citado no relatório (override) |
 | `LIMPAR_SNAPSHOTS` | `0` | `1` = também remove os snapshots |
-| `OPENCODE_DB` | — | Se exportado, o DB efetivo vive em outro path (o script detecta) |
+| `OPENCODE_DB` | — | DB efetivo quando exportado dentro do proot (maior precedência: vence o `OPENCODE_TUNNEL_DB`) |
+| `OPENCODE_TUNNEL_DB` | — | Lido do `.env` do repo; define o DB alvo quando o túnel compartilha o DB (default: DB padrão) |
 
 ### `bin/termux-ssh.sh`
 

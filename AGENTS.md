@@ -135,7 +135,9 @@ Variáveis (via `.env` ou env var):
 Limpeza manual do DB/cache do V2 — uso: `limpar-opencode.sh [--yes] [--force-live-db]`.
 O subcomando `db` não existe no V2: a limpeza é por REMOÇÃO DO ARQUIVO, com o serviço
 parado antes (`service stop`), o `service.json` removido e o teste funcional via `stats`
-(que autostarta o serviço — o trap remove o `service.json` de novo). Preserva
+(que autostarta o serviço — o trap remove o `service.json` de novo). O alvo é o DB
+**efetivo** (precedência: `OPENCODE_DB` exportado > `OPENCODE_TUNNEL_DB` do `.env` >
+DB padrão). Preserva
 `auth.json`/`account.json`, o config versionado, `~/.cache/opencode` e `/tmp/opencode/`.
 Gate fail-closed (rc=1) com servidor em produção segurando o DB — só `--force-live-db` assume o risco.
 
@@ -146,7 +148,8 @@ Variáveis (via `.env` ou env var):
 | `OPENCODE_BIN` | `opencode2-latest` | Binário do V2 (`service` só existe a partir da versão 2) |
 | `OPENCODE_BACKUP_FILE` | — | Caminho do backup citado no relatório (override) |
 | `LIMPAR_SNAPSHOTS` | `0` | `1` = também remove os snapshots |
-| `OPENCODE_DB` | — | Se exportado, o DB efetivo vive em outro path (o script detecta) |
+| `OPENCODE_DB` | — | DB efetivo quando exportado dentro do proot (maior precedência: vence o `OPENCODE_TUNNEL_DB`) |
+| `OPENCODE_TUNNEL_DB` | — | Lido do `.env` do repo; define o DB alvo quando o túnel compartilha o DB (default: DB padrão) |
 
 ### `bin/termux-ssh.sh`
 
