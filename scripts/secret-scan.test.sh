@@ -1356,6 +1356,184 @@ else
     printf '      saida: %s\n' "$LAYOUT_OUT"
 fi
 
+# ── 39. limpar-opencode: gate cmdline-aware + alvo pelo .env ───────────────
+LIMPAR="$SCRIPT_DIR/../bin/limpar-opencode.sh"
+
+# limpar_sandbox <nome> — repo temporario com copia portatil do script, HOME
+# isolado e stubs. O `.env` do sandbox aponta OPENCODE_TUNNEL_DB para
+# <sbx>/db/custom.db; o stub `fake-oc` responde `--version`, `service stop` e
+# `stats` — o `stats` imita o CLI real, que le OPENCODE_DB: cria o DB NESTE
+# path quando setado, senao no path padrao do HOME.
+limpar_sandbox() {
+    local sbx="$WORK/limpar-$1"
+    mkdir -p "$sbx/repo/bin" "$sbx/home" "$sbx/fakebin" "$sbx/psbin" "$sbx/db"
+    write_portable_script "$LIMPAR" "$sbx/repo/bin/limpar-opencode.sh"
+    printf 'OPENCODE_TUNNEL_DB=%s\n' "$sbx/db/custom.db" > "$sbx/repo/.env"
+    printf '%s\n' \
+        '#!/usr/bin/env bash' \
+        'case "$1" in' \
+        '  --version) printf "opencode v2.4.5\n" ;;' \
+        '  stats) if [ -n "${OPENCODE_DB:-}" ]; then : > "$OPENCODE_DB"; else mkdir -p "$HOME/.local/share/opencode" && : > "$HOME/.local/share/opencode/opencode.db"; fi ;;' \
+        'esac' \
+        'exit 0' > "$sbx/fakebin/fake-oc"
+    chmod +x "$sbx/fakebin/fake-oc"
+    printf '%s' "$sbx"
+}
+
+# limpar_ps <sbx> <ok|v2|v1|v2bin|fp|fail> — instala o `ps` falso: tabela sem
+# processos do V2/V1, daemon do service mode vivo (cmdline medido no device),
+# binario legado V1, `opencode2-latest` bare, falsos positivos de substring ou
+# rc=1.
+limpar_ps() {
+    local sbx="$1" kind="$2"
+    case "$kind" in
+        ok) printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "    1 init"' ;;
+        v2) printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" " 6512 /.l2s/.l2s.opencode0002.0002 serve --service"' ;;
+        v1) printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" " 9000 /usr/bin/opencode serve"' ;;
+        v2bin) printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" " 9001 opencode2-latest"' ;;
+        fp) printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" " 9100 tail -f /root/Projetos/opencode_termux/bin/limpar-opencode.sh" " 9101 grep opencode2 serve" " 9102 vim /root/Projetos/opencode_termux/bin/limpar-opencode.sh"' ;;
+        fail) printf '%s\n' '#!/usr/bin/env bash' 'exit 1' ;;
+    esac > "$sbx/psbin/ps"
+    chmod +x "$sbx/psbin/ps"
+}
+
+# limpar_run <sbx> — roda a copia sandbox com `--yes`, HOME isolado e PATH com
+# os stubs. `env -i` zera o ambiente herdado (o device/sessao pode exportar
+# OPENCODE_DB/OPENCODE_TUNNEL_DB — sem isso o sandbox apontaria para o DB
+# REAL); o `ps` falso isola a suite do daemon REAL do device.
+limpar_run() {
+    local sbx="$1"
+    OUT_LIMPAR="$(env -i HOME="$sbx/home" \
+        PATH="$sbx/psbin:$sbx/fakebin:$PATH" \
+        TMPDIR="${TMPDIR:-/tmp}" \
+        OPENCODE_BIN="fake-oc" \
+        bash "$sbx/repo/bin/limpar-opencode.sh" --yes 2>&1)"
+    RC_LIMPAR=$?
+}
+
+# T1 — alvo pelo .env: o relatorio imprime o DB EFETIVO vindo do
+# OPENCODE_TUNNEL_DB do .env do repo sandbox.
+SBX_T1="$(limpar_sandbox t1)"
+limpar_ps "$SBX_T1" ok
+limpar_run "$SBX_T1"
+if [ "$RC_LIMPAR" -eq 0 ] && [[ "$OUT_LIMPAR" == *"DB EFETIVO    = $SBX_T1/db/custom.db"* ]]; then
+    ok "limpar-opencode: relatorio imprime o DB efetivo do .env (OPENCODE_TUNNEL_DB)"
+else
+    ko "limpar-opencode: relatorio imprime o DB efetivo do .env (OPENCODE_TUNNEL_DB) (exit obtido $RC_LIMPAR)"
+    printf '      saida: %s\n' "$OUT_LIMPAR"
+fi
+
+# T2 — gate dispara: um processo do V2 (cmdline `.l2s.opencode* serve
+# --service`) aborta rc=1 ANTES da confirmacao/remocao — `--yes` nao tem
+# efeito. O DB EFETIVO pre-criado (path do `.env`) continua intacto.
+SBX_T2="$(limpar_sandbox t2)"
+printf 'db\n' > "$SBX_T2/db/custom.db"
+limpar_ps "$SBX_T2" v2
+limpar_run "$SBX_T2"
+if [ "$RC_LIMPAR" -eq 1 ] && [[ "$OUT_LIMPAR" == *"EM EXECUCAO"*"6512"*"ABORTANDO"* ]]; then
+    ok "limpar-opencode: gate detecta o daemon via cmdline e aborta (rc=1)"
+else
+    ko "limpar-opencode: gate detecta o daemon via cmdline e aborta (rc=1) (exit obtido $RC_LIMPAR)"
+    printf '      saida: %s\n' "$OUT_LIMPAR"
+fi
+if [ -f "$SBX_T2/db/custom.db" ] && [ -s "$SBX_T2/db/custom.db" ]; then
+    ok "limpar-opencode: gate aborta antes de remover o DB efetivo (--yes nao tem efeito)"
+else
+    ko "limpar-opencode: gate aborta antes de remover o DB efetivo (--yes nao tem efeito)"
+fi
+
+# T3 — gate passa: sem processos do V2 o fluxo sandbox conclui (rc=0), o DB
+# EFETIVO (OPENCODE_TUNNEL_DB do .env) e removido e o stub `stats` recria o
+# DB vazio no MESMO path (o stub imita o CLI: le OPENCODE_DB).
+SBX_T3="$(limpar_sandbox t3)"
+printf 'db\n' > "$SBX_T3/db/custom.db"
+limpar_ps "$SBX_T3" ok
+limpar_run "$SBX_T3"
+if [ "$RC_LIMPAR" -eq 0 ] \
+    && [ -f "$SBX_T3/db/custom.db" ] \
+    && [ ! -s "$SBX_T3/db/custom.db" ] \
+    && [ ! -e "$SBX_T3/home/.local/share/opencode/opencode.db" ] \
+    && [[ "$OUT_LIMPAR" == *"DB VAZIO"* ]]; then
+    ok "limpar-opencode: gate passa e o DB efetivo do sandbox e removido/recriado pelo stub"
+else
+    ko "limpar-opencode: gate passa e o DB efetivo do sandbox e removido/recriado pelo stub (exit obtido $RC_LIMPAR)"
+    printf '      saida: %s\n' "$OUT_LIMPAR"
+fi
+
+# T4 — fail-closed: `ps` com rc=1 aborta rc=1 (varredura nao pode ser
+# confiada) e o DB EFETIVO pre-criado permanece.
+SBX_T4="$(limpar_sandbox t4)"
+printf 'db\n' > "$SBX_T4/db/custom.db"
+limpar_ps "$SBX_T4" fail
+limpar_run "$SBX_T4"
+if [ "$RC_LIMPAR" -eq 1 ] && [[ "$OUT_LIMPAR" == *"falhou"*"fail-closed"* ]] \
+    && [ -s "$SBX_T4/db/custom.db" ]; then
+    ok "limpar-opencode: ps com rc!=0 aborta fail-closed sem tocar no DB"
+else
+    ko "limpar-opencode: ps com rc!=0 aborta fail-closed sem tocar no DB (exit obtido $RC_LIMPAR)"
+    printf '      saida: %s\n' "$OUT_LIMPAR"
+fi
+
+# T5 — gate cobre o binario LEGADO opencode (V1, mesmo DB) e o
+# `opencode2-latest`; e NAO casa falsos positivos de substring
+# (tail/grep/vim com paths/nomes que contem "opencode").
+SBX_T5="$(limpar_sandbox t5)"
+limpar_ps "$SBX_T5" v1
+limpar_run "$SBX_T5"
+if [ "$RC_LIMPAR" -eq 1 ] && [[ "$OUT_LIMPAR" == *"EM EXECUCAO"*"9000"*"ABORTANDO"* ]]; then
+    ok "limpar-opencode: gate detecta o binario legado opencode (V1) e aborta"
+else
+    ko "limpar-opencode: gate detecta o binario legado opencode (V1) e aborta (exit obtido $RC_LIMPAR)"
+    printf '      saida: %s\n' "$OUT_LIMPAR"
+fi
+limpar_ps "$SBX_T5" v2bin
+limpar_run "$SBX_T5"
+if [ "$RC_LIMPAR" -eq 1 ] && [[ "$OUT_LIMPAR" == *"EM EXECUCAO"*"9001"*"ABORTANDO"* ]]; then
+    ok "limpar-opencode: gate detecta opencode2-latest bare e aborta"
+else
+    ko "limpar-opencode: gate detecta opencode2-latest bare e aborta (exit obtido $RC_LIMPAR)"
+    printf '      saida: %s\n' "$OUT_LIMPAR"
+fi
+limpar_ps "$SBX_T5" fp
+# Sem `--yes` e com stdin em /dev/null: se o GATE nao dispara, o script chega
+# ao prompt de confirmacao e aborta rc=2 ("Abortado pelo usuario") — assim a
+# assercao isola o gate (o padrao ESTREITO do `stop_service` nao e exercitado;
+# ele casaria o controle `grep opencode2 serve`, comportamento pre-existente).
+OUT_LIMPAR="$(env -i HOME="$SBX_T5/home" \
+    PATH="$SBX_T5/psbin:$SBX_T5/fakebin:$PATH" \
+    TMPDIR="${TMPDIR:-/tmp}" \
+    OPENCODE_BIN="fake-oc" \
+    bash "$SBX_T5/repo/bin/limpar-opencode.sh" </dev/null 2>&1)"
+RC_LIMPAR=$?
+if [ "$RC_LIMPAR" -eq 2 ] && [[ "$OUT_LIMPAR" != *"EM EXECUCAO"* ]] \
+    && [[ "$OUT_LIMPAR" == *"Abortado pelo usuario"* ]]; then
+    ok "limpar-opencode: gate nao casa falsos positivos (tail/grep/vim)"
+else
+    ko "limpar-opencode: gate nao casa falsos positivos (tail/grep/vim) (exit obtido $RC_LIMPAR)"
+    printf '      saida: %s\n' "$OUT_LIMPAR"
+fi
+
+# T6 — fail-closed por `ps` AUSENTE do PATH: PATH minimo com symlinks para as
+# ferramentas usadas ANTES do gate, SEM `ps` → aborta rc=1.
+SBX_T6="$(limpar_sandbox t6)"
+mkdir -p "$SBX_T6/minbin"
+for limpar_tool in bash env dirname head tr grep cut du sleep; do
+    limpar_tool_path="$(command -v "$limpar_tool" 2>/dev/null)" \
+        && ln -s "$limpar_tool_path" "$SBX_T6/minbin/$limpar_tool"
+done
+OUT_LIMPAR="$(env -i HOME="$SBX_T6/home" \
+    PATH="$SBX_T6/minbin:$SBX_T6/fakebin" \
+    TMPDIR="${TMPDIR:-/tmp}" \
+    OPENCODE_BIN="fake-oc" \
+    bash "$SBX_T6/repo/bin/limpar-opencode.sh" --yes 2>&1)"
+RC_LIMPAR=$?
+if [ "$RC_LIMPAR" -eq 1 ] && [[ "$OUT_LIMPAR" == *"'ps' nao encontrado"*"fail-closed"* ]]; then
+    ok "limpar-opencode: ps ausente do PATH aborta fail-closed (rc=1)"
+else
+    ko "limpar-opencode: ps ausente do PATH aborta fail-closed (rc=1) (exit obtido $RC_LIMPAR)"
+    printf '      saida: %s\n' "$OUT_LIMPAR"
+fi
+
 # ── Resumo ──────────────────────────────────────────────────────────────────
 printf 'Total: %d | PASS: %d | FAIL: %d\n' \
     "$(( PASS_COUNT + FAIL_COUNT ))" "$PASS_COUNT" "$FAIL_COUNT"
