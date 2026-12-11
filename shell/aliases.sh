@@ -10,3 +10,6 @@ alias termux_ssh_stop="$OPENCODE_TERMUX_DIR/bin/termux-ssh-stop.sh"
 
 # Limpeza manual do DB/cache do opencode
 alias limpar_opencode="$OPENCODE_TERMUX_DIR/bin/limpar-opencode.sh"
+
+# Atualizacao do OpenCode V2 (o /update do TUI nao funciona dentro do proot)
+alias opencode_update="$OPENCODE_TERMUX_DIR/bin/opencode-update.sh"
