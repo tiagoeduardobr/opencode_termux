@@ -685,6 +685,22 @@ A pedido do usuário, o corpo da notificação ntfy passou a incluir também o p
 
 **Proveniência:** medição de 10/12/2026 no device — `ps -eo pid,args` com o daemon vivo mostra PID 6512 `/.l2s/.l2s.opencode0002.0002 serve --service` enquanto `pgrep -x opencode` retorna 1; validação controlada do script sandbox (HOME isolado) aborta rc=1 no gate antes de qualquer remoção.
 
+### 12.13 opencode-update: EBADPLATFORM no npm do Termux (11/12/2026)
+
+**Fato medido (11/12/2026):** o update real (`opencode_update`) falhou no `npm install` com `EBADPLATFORM` (rc=1): `Unsupported platform for @opencode/cli@2.5.1: wanted {"os":"darwin,linux,win32"} (current: {"os":"android"})`. Dentro do proot **não existe npm linux**: o PATH inclui `/data/data/com.termux/files/usr/bin` e o `npm`/`node` resolvidos são os do Termux (android arm64, node v26.2.0/npm 11.17.0) — todo check de plataforma do npm vê `android`.
+
+**Mecânica do pacote (medida):** o `@opencode/cli` tem `postinstall: node ./postinstall.mjs`, que resolve `os.platform()` e materializa o binário (hardlink de `@opencode/cli-linux-arm64/bin/opencode` → `bin/opencode.exe`, chmod 755, valida `--version`). Sem o shim, o postinstall procura `@opencode/cli-android-arm64` e aborta com `OpenCode does not provide a binary for android-arm64`; o prefixo tem `.termux-os-linux-shim.cjs` (`os.platform = () => "linux"`) — é o que faz o postinstall resolver linux-arm64. O npm 11.17 tem o gate `allowScripts`: postinstall não roda sem aprovação ("not yet covered by allowScripts") — por isso o fluxo usa `--ignore-scripts` + execução manual do postinstall.
+
+**Fix:** o `npm install` no prefixo passou a usar `--force --ignore-scripts` (mantendo `--no-fund --no-audit`) e um passo novo roda `( cd node_modules/@opencode/cli && NODE_OPTIONS="--require <prefix>/.termux-os-linux-shim.cjs" node ./postinstall.mjs )` antes da verificação pelo binário. Guards: prefixo sem o shim ou sem `node` no PATH → aborta rc=1 antes do install; `postinstall.mjs` ausente → WARN e segue (a verificação decide); postinstall rc≠0 → `[ERRO] postinstall falhou (rc=N)` + tail e aborta rc=1 sem gravar o `opencode-version.txt`.
+
+**Pin da versão resolvida:** o install pina os DOIS pacotes na mesma versão resolvida por `latest_version()` (`@opencode/cli@$LATEST @opencode/cli-linux-arm64@$LATEST`) — não `@latest` independente. O `resolveBinary()` do postinstall exige versão idêntica; tags divergentes (lag de registry) fariam o fallback interno do postinstall rodar npm SEM `--force` → EBADPLATFORM. Se a plataforma ainda não tem a versão, o npm falha na RESOLUÇÃO (ETARGET) ANTES de tocar o prefixo — falha limpa.
+
+**Auto-reparo:** o tarball do `@opencode/cli` NÃO contém o executável (unpackedSize ~8KB) — quem o materializa é o postinstall. Se um update falha no meio, o prefixo fica sem binário e `--version` quebra. Por isso o `read_version` inicial trata instalação ilegível com prefixo VÁLIDO como reparável: `[WARN] Versao instalada ilegivel ... — o update vai reparar`, `CURRENT=0.0.0` e o fluxo prossegue (`--check` reporta `Reparo disponivel: ilegivel -> vX` sem instalar; prefixo inválido — sem `package.json` — continua abortando rc=1). O abort do postinstall avisa que a instalação pode ter ficado SEM binário e que rodar `opencode_update` de novo repara, com os comandos manuais equivalentes.
+
+**Fluxo validado em prefixo temp (/tmp, medição real ~43s):** `npm install --force --ignore-scripts --no-fund --no-audit @opencode/cli@2.5.1 @opencode/cli-linux-arm64@2.5.1` (rc=0) → postinstall com shim (rc=0) → `node_modules/.bin/opencode2 --version` → `opencode v2.5.1`.
+
+**Proveniência:** medição de 11/12/2026 no device (prefixo temp em `/tmp`, update real no prefixo real NÃO executado); testes herméticos §40 do `scripts/secret-scan.test.sh` (T7 postinstall com shim + pin da versão, T8 falha do postinstall, T9 prefixo sem shim, T10/T11 reparo de instalação ilegível, T12 prefixo inválido, T13 guard node, T14 postinstall.mjs ausente).
+
 ---
 
 ## Referências
