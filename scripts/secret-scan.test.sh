@@ -1534,6 +1534,210 @@ else
     printf '      saida: %s\n' "$OUT_LIMPAR"
 fi
 
+# ── 40. opencode-update: update hermetico (stubs de npm e do binario) ───────
+# O script roda com REPO e prefixo npm temporarios; `opencode2-latest` e `npm`
+# sao stubs no PATH (nunca tocam o prefixo real nem a rede). O stub do binario
+# responde `--version` lendo um arquivo de estado do sandbox; o stub do npm
+# registra `pwd`+args e "instala" a nova versao gravando-a no estado.
+UPDATE_SH="$SCRIPT_DIR/../bin/opencode-update.sh"
+
+# update_stubs <sbx> [<npm_install_rc>] [<install_mode>] — (re)escreve os stubs
+# do sandbox. `install_mode`:
+#   - write (default): "instala" a versao alvo em OPENCODE_UPDATE_INSTALL_TARGET
+#     (arquivo; quando ausente/vazio usa a versao do registry/`latest`);
+#   - noop: retorna rc=0 SEM mudar a versao do binario (para o gate pos-install).
+update_stubs() {
+    local sbx="$1" npm_rc="${2:-0}" install_mode="${3:-write}"
+    {
+        printf '%s\n' '#!/usr/bin/env bash'
+        printf '%s\n' 'case "$1" in'
+        printf '%s\n' '  --version) printf "opencode v%s\n" "$(cat "${OPENCODE_UPDATE_STATE:?}")" ;;'
+        printf '%s\n' 'esac'
+        printf '%s\n' 'exit 0'
+    } > "$sbx/bin/opencode2-latest"
+    {
+        printf '%s\n' '#!/usr/bin/env bash'
+        printf '%s\n' 'printf "pwd=%s args=%s\n" "$PWD" "$*" >> "${OPENCODE_UPDATE_NPM_LOG:?}"'
+        printf '%s\n' 'case "$1" in'
+        printf '%s\n' '  view) cat "${OPENCODE_UPDATE_LATEST:?}" ;;'
+        if [ "$npm_rc" != "0" ]; then
+            printf '%s\n' "  install) exit $npm_rc ;;"
+        elif [ "$install_mode" = "noop" ]; then
+            printf '%s\n' '  install) exit 0 ;;'
+        else
+            printf '%s\n' '  install) if [ -s "${OPENCODE_UPDATE_INSTALL_TARGET:-}" ]; then cat "${OPENCODE_UPDATE_INSTALL_TARGET}" > "${OPENCODE_UPDATE_STATE:?}"; else cat "${OPENCODE_UPDATE_LATEST:?}" > "${OPENCODE_UPDATE_STATE:?}"; fi ;;'
+        fi
+        printf '%s\n' 'esac'
+        printf '%s\n' 'exit 0'
+    } > "$sbx/bin/npm"
+    chmod +x "$sbx/bin/opencode2-latest" "$sbx/bin/npm"
+}
+
+# update_sandbox <nome> — repo temporario com copia portatil do script, prefixo
+# npm com package.json, estado/historico do npm e HOME isolado.
+update_sandbox() {
+    local sbx="$WORK/update-$1"
+    mkdir -p "$sbx/repo/bin" "$sbx/repo/.config/opencode" "$sbx/bin" "$sbx/prefix" "$sbx/home"
+    write_portable_script "$UPDATE_SH" "$sbx/repo/bin/opencode-update.sh"
+    printf '%s\n' '{"dependencies":{"@opencode/cli":"^1.0.0","@opencode/cli-linux-arm64":"^1.0.0"}}' \
+        > "$sbx/prefix/package.json"
+    : > "$sbx/npm.log"
+    update_stubs "$sbx"
+    printf '%s' "$sbx"
+}
+
+# update_run <sbx> [args...] — roda a copia sandbox com o binario/npm stubs no
+# PATH e stdin em /dev/null (nao-interativo). Variaveis absolutas isolam o
+# teste do device REAL (nunca toca o prefixo real nem o version.txt real).
+update_run() {
+    local sbx="$1"; shift
+    OUT_UPDATE="$(HOME="$sbx/home" \
+        PATH="$sbx/bin:$PATH" \
+        TMPDIR="${TMPDIR:-/tmp}" \
+        OPENCODE_BIN="opencode2-latest" \
+        OPENCODE_V2_PREFIX="$sbx/prefix" \
+        OPENCODE_UPDATE_STATE="$sbx/installed" \
+        OPENCODE_UPDATE_LATEST="$sbx/latest" \
+        OPENCODE_UPDATE_NPM_LOG="$sbx/npm.log" \
+        OPENCODE_UPDATE_INSTALL_TARGET="${UPDATE_INSTALL_TARGET:-}" \
+        bash "$sbx/repo/bin/opencode-update.sh" "$@" </dev/null 2>&1)"
+    RC_UPDATE=$?
+}
+
+# T1 — update disponivel (stdin NAO-terminal: nao pergunta e prossegue): o npm
+# install roda NO prefixo com os dois pacotes @latest e o version.txt do
+# sandbox (pre-existente, com drift) recebe a versao nova.
+SBX_U1="$(update_sandbox u1)"
+printf '2.2.6\n' > "$SBX_U1/installed"
+printf '2.5.1\n' > "$SBX_U1/latest"
+printf '2.0.0\n' > "$SBX_U1/repo/.config/opencode/opencode-version.txt"
+update_run "$SBX_U1"
+UPDATE_INSTALL_LINE="pwd=$SBX_U1/prefix args=install --no-fund --no-audit @opencode/cli@latest @opencode/cli-linux-arm64@latest"
+if [ "$RC_UPDATE" -eq 0 ] && grep -qF "$UPDATE_INSTALL_LINE" "$SBX_U1/npm.log"; then
+    ok "opencode-update: npm install roda no prefixo com os dois pacotes @latest (rc=0)"
+else
+    ko "opencode-update: npm install roda no prefixo com os dois pacotes @latest (rc=0) (exit obtido $RC_UPDATE)"
+    printf '      saida: %s\n' "$OUT_UPDATE"
+    printf '      npm.log: %s\n' "$(cat "$SBX_U1/npm.log" 2>/dev/null)"
+fi
+# A versao gravada e a do BINARIO (estado do stub pos-install), nao a do
+# registry: comparar com o estado explicita a discriminacao instalada x registry.
+if [ "$(cat "$SBX_U1/repo/.config/opencode/opencode-version.txt" 2>/dev/null)" = "2.5.1" ] \
+    && [ "$(cat "$SBX_U1/repo/.config/opencode/opencode-version.txt" 2>/dev/null)" = "$(cat "$SBX_U1/installed")" ]; then
+    ok "opencode-update: opencode-version.txt recebe a versao do BINARIO (instalada), nao a do registry"
+else
+    ko "opencode-update: opencode-version.txt recebe a versao do BINARIO (instalada), nao a do registry"
+    printf '      version.txt: %s\n' "$(cat "$SBX_U1/repo/.config/opencode/opencode-version.txt" 2>/dev/null)"
+    printf '      binario (stub): %s\n' "$(cat "$SBX_U1/installed" 2>/dev/null)"
+fi
+
+# T2 — ja atualizado: sai rc=0 sem rodar `npm install` (so o `npm view`).
+SBX_U2="$(update_sandbox u2)"
+printf '2.5.1\n' > "$SBX_U2/installed"
+printf '2.5.1\n' > "$SBX_U2/latest"
+update_run "$SBX_U2" --yes
+if [ "$RC_UPDATE" -eq 0 ] && [[ "$OUT_UPDATE" == *"Ja atualizado"* ]]; then
+    ok "opencode-update: ja atualizado sai rc=0 (sem update)"
+else
+    ko "opencode-update: ja atualizado sai rc=0 (sem update) (exit obtido $RC_UPDATE)"
+    printf '      saida: %s\n' "$OUT_UPDATE"
+fi
+if ! grep -q 'args=install' "$SBX_U2/npm.log"; then
+    ok "opencode-update: ja atualizado NAO roda npm install"
+else
+    ko "opencode-update: ja atualizado NAO roda npm install"
+    printf '      npm.log: %s\n' "$(cat "$SBX_U2/npm.log" 2>/dev/null)"
+fi
+
+# T3 — npm install falha (rc!=0): rc=1 e o version.txt NAO e gravado/alterado.
+SBX_U3="$(update_sandbox u3)"
+printf '2.2.6\n' > "$SBX_U3/installed"
+printf '2.5.1\n' > "$SBX_U3/latest"
+printf '2.2.6\n' > "$SBX_U3/repo/.config/opencode/opencode-version.txt"
+update_stubs "$SBX_U3" 7
+update_run "$SBX_U3" --yes
+if [ "$RC_UPDATE" -eq 1 ] && [[ "$OUT_UPDATE" == *"npm install falhou"* ]]; then
+    ok "opencode-update: falha do npm install aborta rc=1"
+else
+    ko "opencode-update: falha do npm install aborta rc=1 (exit obtido $RC_UPDATE)"
+    printf '      saida: %s\n' "$OUT_UPDATE"
+fi
+if [ "$(cat "$SBX_U3/repo/.config/opencode/opencode-version.txt" 2>/dev/null)" = "2.2.6" ]; then
+    ok "opencode-update: falha do npm NAO altera o opencode-version.txt"
+else
+    ko "opencode-update: falha do npm NAO altera o opencode-version.txt"
+    printf '      version.txt: %s\n' "$(cat "$SBX_U3/repo/.config/opencode/opencode-version.txt" 2>/dev/null)"
+fi
+
+# T4 — `--check`: reporta a atualizacao disponivel, NAO instala (npm install
+# nao e chamado) e NAO grava o version.txt; rc=0.
+SBX_U4="$(update_sandbox u4)"
+printf '2.2.6\n' > "$SBX_U4/installed"
+printf '2.5.1\n' > "$SBX_U4/latest"
+update_run "$SBX_U4" --check
+if [ "$RC_UPDATE" -eq 0 ] && [[ "$OUT_UPDATE" == *"Atualizacao disponivel: v2.2.6 -> v2.5.1"* ]]; then
+    ok "opencode-update: --check reporta a atualizacao disponivel (rc=0)"
+else
+    ko "opencode-update: --check reporta a atualizacao disponivel (rc=0) (exit obtido $RC_UPDATE)"
+    printf '      saida: %s\n' "$OUT_UPDATE"
+fi
+if ! grep -q 'args=install' "$SBX_U4/npm.log" \
+    && [ ! -e "$SBX_U4/repo/.config/opencode/opencode-version.txt" ]; then
+    ok "opencode-update: --check NAO instala e NAO grava o version.txt"
+else
+    ko "opencode-update: --check NAO instala e NAO grava o version.txt"
+    printf '      npm.log: %s\n' "$(cat "$SBX_U4/npm.log" 2>/dev/null)"
+fi
+
+# T5 — gate pos-install: o npm install "conclui" (rc=0) mas NAO muda a versao
+# do binario → o script aborta rc=1 (dica symlink/prefixo) e o version.txt do
+# sandbox NAO e gravado/alterado.
+SBX_U5="$(update_sandbox u5)"
+printf '2.2.6\n' > "$SBX_U5/installed"
+printf '2.5.1\n' > "$SBX_U5/latest"
+printf '2.2.6\n' > "$SBX_U5/repo/.config/opencode/opencode-version.txt"
+update_stubs "$SBX_U5" 0 noop
+update_run "$SBX_U5" --yes
+if [ "$RC_UPDATE" -eq 1 ] \
+    && [[ "$OUT_UPDATE" == *"Pos-instalacao"*"v2.2.6"*"esperado v2.5.1"* ]]; then
+    ok "opencode-update: gate pos-install aborta rc=1 quando o binario nao muda"
+else
+    ko "opencode-update: gate pos-install aborta rc=1 quando o binario nao muda (exit obtido $RC_UPDATE)"
+    printf '      saida: %s\n' "$OUT_UPDATE"
+fi
+if [ "$(cat "$SBX_U5/repo/.config/opencode/opencode-version.txt" 2>/dev/null)" = "2.2.6" ]; then
+    ok "opencode-update: gate pos-install NAO altera o opencode-version.txt"
+else
+    ko "opencode-update: gate pos-install NAO altera o opencode-version.txt"
+    printf '      version.txt: %s\n' "$(cat "$SBX_U5/repo/.config/opencode/opencode-version.txt" 2>/dev/null)"
+fi
+
+# T6 — instalada x registry (discriminacao hard): o registry responde 9.9.9,
+# mas o binario pos-install reporta 2.5.1 → rc=1 por divergencia e o
+# version.txt NUNCA recebe a versao do registry (permanece a antiga).
+SBX_U6="$(update_sandbox u6)"
+printf '2.2.6\n' > "$SBX_U6/installed"
+printf '9.9.9\n' > "$SBX_U6/latest"
+printf '2.5.1\n' > "$SBX_U6/install-target"
+printf '2.2.6\n' > "$SBX_U6/repo/.config/opencode/opencode-version.txt"
+UPDATE_INSTALL_TARGET="$SBX_U6/install-target"
+update_run "$SBX_U6" --yes
+unset UPDATE_INSTALL_TARGET
+if [ "$RC_UPDATE" -eq 1 ] \
+    && [[ "$OUT_UPDATE" == *"Pos-instalacao"*"v2.5.1"*"esperado v9.9.9"* ]]; then
+    ok "opencode-update: divergencia binario x registry aborta rc=1 (reporta ambos)"
+else
+    ko "opencode-update: divergencia binario x registry aborta rc=1 (reporta ambos) (exit obtido $RC_UPDATE)"
+    printf '      saida: %s\n' "$OUT_UPDATE"
+fi
+if [ "$(cat "$SBX_U6/repo/.config/opencode/opencode-version.txt" 2>/dev/null)" = "2.2.6" ] \
+    && ! grep -q '9.9.9' "$SBX_U6/repo/.config/opencode/opencode-version.txt"; then
+    ok "opencode-update: version.txt nunca recebe a versao do registry (9.9.9)"
+else
+    ko "opencode-update: version.txt nunca recebe a versao do registry (9.9.9)"
+    printf '      version.txt: %s\n' "$(cat "$SBX_U6/repo/.config/opencode/opencode-version.txt" 2>/dev/null)"
+fi
+
 # ── Resumo ──────────────────────────────────────────────────────────────────
 printf 'Total: %d | PASS: %d | FAIL: %d\n' \
     "$(( PASS_COUNT + FAIL_COUNT ))" "$PASS_COUNT" "$FAIL_COUNT"

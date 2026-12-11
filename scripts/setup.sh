@@ -171,15 +171,33 @@ OPENCODE_CONFIG="$CONFIG_TARGET/opencode.jsonc"
 VERSION_FILE="$CONFIG_TARGET/opencode-version.txt"
 
 V2_VERSION=""
-# Resolução real do canal @latest no registry (o valor deriva com o tempo —
-# nunca congelar um literal; o setup registra o que resolveu na execução).
-if command -v npm >/dev/null 2>&1; then
-    V2_VERSION="$(npm view @opencode/cli@latest version 2>/dev/null \
+# Precedência em 3 níveis — a versão gravada é a INSTALADA no device:
+#   1. binário no PATH (`opencode2-latest --version`) — fonte de verdade quando
+#      o setup roda dentro do proot (onde node/npm vivem);
+#   2. `package.json` do prefixo npm do V2 — path do Termux, legível do Termux
+#      NATIVO (o fluxo documentado de device novo roda aqui, SEM o binário no
+#      PATH; sem este nível o drift voltaria sempre);
+#   3. `npm view` no registry — último fallback (o registry deriva com o tempo;
+#      nunca congelar um literal).
+# DRIFT MEDIDO (10/12/2026): o setup gravou 2.4.5 (registry) em
+# opencode-version.txt com o binário instalado em 2.2.6 — o arquivo versionado
+# passou a mentir. Os níveis 1-2 leem a versão REAL instalada.
+V2_PREFIX="${OPENCODE_V2_PREFIX:-/data/data/com.termux/files/usr/opt/opencode-v2-latest}"
+if command -v opencode2-latest >/dev/null 2>&1; then
+    V2_VERSION="$(opencode2-latest --version 2>/dev/null \
         | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
 fi
-# Fallback: canal @latest já instalado no device (wrapper opencode2-latest).
-if [ -z "$V2_VERSION" ] && command -v opencode2-latest >/dev/null 2>&1; then
-    V2_VERSION="$(opencode2-latest --version 2>/dev/null \
+# Nível 2: campo dependencies["@opencode/cli"] do prefixo. O valor pode ser
+# range (`^2.2.6`/`~2.2.6`): extrair só X.Y.Z; parse inválido cai no nível 3.
+if [ -z "$V2_VERSION" ] && [ -f "$V2_PREFIX/package.json" ]; then
+    V2_VERSION="$(grep -o '"@opencode/cli"[[:space:]]*:[[:space:]]*"[^"]*"' \
+        "$V2_PREFIX/package.json" 2>/dev/null \
+        | head -n 1 \
+        | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
+fi
+# Nível 3: canal @latest no registry (sem binário nem prefixo disponíveis).
+if [ -z "$V2_VERSION" ] && command -v npm >/dev/null 2>&1; then
+    V2_VERSION="$(npm view @opencode/cli@latest version 2>/dev/null \
         | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
 fi
 
@@ -189,10 +207,10 @@ if [ -n "$V2_VERSION" ]; then
     # um fracasso real de FS deve abortar).
     mkdir -p "$CONFIG_TARGET"
     printf '%s\n' "$V2_VERSION" > "$VERSION_FILE"
-    echo "[OK] OpenCode V2 (canal @latest): $V2_VERSION"
+    echo "[OK] OpenCode V2: $V2_VERSION"
     echo "[OK] Versao auditavel gravada em $VERSION_FILE"
 else
-    echo "[WARN] Nao foi possivel resolver a versao @latest do OpenCode V2 — $VERSION_FILE nao gravado"
+    echo "[WARN] Nao foi possivel resolver a versao instalada do OpenCode V2 — $VERSION_FILE nao gravado"
     echo "       O binario V2 (ex.: opencode2-latest) e instalado manualmente no device."
 fi
 echo "[INFO] Config global V2: $OPENCODE_CONFIG"

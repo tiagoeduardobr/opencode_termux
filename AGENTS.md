@@ -18,9 +18,10 @@ opencode_termux/
 │   ├── opencode-tunnel-stop.sh ← stop canônico (service stop + cleanup zombie-aware)
 │   ├── termux-ssh.sh           ← inicia sshd + notifica IP
 │   ├── termux-ssh-stop.sh      ← para sshd
-│   └── limpar-opencode.sh      ← limpeza manual do DB/cache do opencode
+│   ├── limpar-opencode.sh      ← limpeza manual do DB/cache do opencode
+│   └── opencode-update.sh      ← atualiza o OpenCode V2 (@latest) e grava a versão instalada
 ├── shell/
-│   └── aliases.sh              ← aliases bash (opencode_tunnel, opencode_tunnel_stop, termux_ssh, termux_ssh_stop, limpar_opencode)
+│   └── aliases.sh              ← aliases bash (opencode_tunnel, opencode_tunnel_stop, termux_ssh, termux_ssh_stop, limpar_opencode, opencode_update)
 ├── scripts/
 │   └── setup.sh                ← setup em device novo (backup, symlink, npm install)
 ├── docs/                       ← documentação de referência
@@ -150,6 +151,26 @@ Variáveis (via `.env` ou env var):
 | `LIMPAR_SNAPSHOTS` | `0` | `1` = também remove os snapshots |
 | `OPENCODE_DB` | — | DB efetivo quando exportado dentro do proot (maior precedência: vence o `OPENCODE_TUNNEL_DB`) |
 | `OPENCODE_TUNNEL_DB` | — | Lido do `.env` do repo; define o DB alvo quando o túnel compartilha o DB (default: DB padrão) |
+
+### `bin/opencode-update.sh`
+
+Atualiza o OpenCode V2 para a versão `@latest` do npm — uso:
+`opencode-update.sh [--check] [--yes]`. O `/update` do TUI **não funciona dentro
+do proot** (não atualiza o prefixo npm do V2, que vive no filesystem do Termux):
+o script roda `npm install @opencode/cli@latest @opencode/cli-linux-arm64@latest`
+no prefixo do V2 (o symlink `/usr/local/bin/opencode2-latest` permanece válido após
+o update). Invocado direto do Termux, re-executa dentro do proot. Verifica a versão
+**efetiva** do binário após instalar e grava a versão **instalada** (nunca a do
+registry) em `.config/opencode/opencode-version.txt` — atualize o arquivo versionado
+(commit). O daemon vivo mantém o binário antigo até reiniciar o túnel
+(`opencode_tunnel_stop && opencode_tunnel`).
+
+Variáveis (via `.env` ou env var):
+
+| Variável | Default | Descrição |
+| --- | --- | --- |
+| `OPENCODE_BIN` | `opencode2-latest` | Binário do V2 (versão instalada lida via `--version`) |
+| `OPENCODE_V2_PREFIX` | `/data/data/com.termux/files/usr/opt/opencode-v2-latest` | Prefixo npm do V2 (onde o `npm install` roda; override para testes) |
 
 ### `bin/termux-ssh.sh`
 
@@ -352,6 +373,7 @@ Registro curto e atual; o histórico completo de versões e melhorias vive no gi
 - Scripts canônicos: `run-opentunnel.sh`, `bin/opencode-tunnel.sh`, `bin/opencode-tunnel-stop.sh`, `bin/limpar-opencode.sh` — stop zombie-aware e limpeza de órfãos por padrão
 - Plugin/SDK globais alinhados ao V2 (`@opencode/plugin`, `@opencode/sdk`)
 - O stop canônico nunca mata por padrão amplo de nome (usa PID file + varredura zombie-aware dentro do proot)
+- `bin/opencode-update.sh` + alias `opencode_update`: atualiza o V2 via npm no prefixo do Termux (o `/update` do TUI não funciona no proot) e grava a versão INSTALADA em `opencode-version.txt`; o setup passou a preferir `opencode2-latest --version` ao `npm view` (fix do drift medido 10/12/2026: arquivo 2.4.5 × instalado 2.2.6)
 - Prompts dos agentes: budget de granulação multi-dimensional (6 dimensões) como critério de roteamento e gate no `task-build`; failure modes (posse, ordem de efeitos, modo do arquivo, comportamento real da CLI) no `dev`
 - ADRs 001–009 registram as decisões do workflow em `docs/decisions/`
 
@@ -367,6 +389,9 @@ opencode_tunnel_stop      # para (service stop + cleanup zombie-aware)
 # SSH/SFTP
 termux_ssh                # inicia sshd + notifica IP
 termux_ssh_stop           # para sshd
+
+# Atualização
+opencode_update           # atualiza o OpenCode V2 (npm) e grava a versão instalada
 
 # Limpeza
 limpar_opencode           # limpa DB/cache do opencode
