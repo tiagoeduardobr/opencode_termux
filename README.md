@@ -437,6 +437,11 @@ update) e re-executa dentro do proot quando invocado do Termux. Verifica a vers�
 efetiva do binário após instalar e grava a versão **instalada** (nunca a do registry)
 em `.config/opencode/opencode-version.txt`. Reinicie o túnel depois
 (`opencode_tunnel_stop && opencode_tunnel`). `--check` só reporta, sem instalar.
+O `npm install` usa `--force --ignore-scripts` e pina a **mesma versão resolvida** nos
+dois pacotes (não `@latest` independente); o postinstall roda **manualmente** com
+`.termux-os-linux-shim.cjs` (o npm do Termux é android dentro do proot e rejeitaria o
+pacote com `EBADPLATFORM`; o npm 11 tem o gate `allowScripts`). Se o postinstall falhar,
+a instalação pode ficar sem binário — rodar `opencode_update` de novo **repara**.
 
 Variáveis (via `.env` ou env var):
 

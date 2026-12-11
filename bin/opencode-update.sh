@@ -172,12 +172,31 @@ if ! command -v "$OPENCODE_BIN" >/dev/null 2>&1; then
 fi
 
 # --- 2. Versoes (instalada vs @latest) ---------------------------------------
-
+# Uma instalacao pode estar QUEBRADA: o tarball do @opencode/cli NAO contem o
+# executavel — quem o materializa e o postinstall. Se um update anterior falhou
+# no meio, `--version` quebra. Com o prefixo valido o update PROSSEGUE e REPARA
+# (CURRENT=0.0.0; o gate pos-install garante o resultado). Sem prefixo valido,
+# aborta como antes.
+BROKEN_INSTALL="false"
 if ! CURRENT="$(read_version)" || [ -z "$CURRENT" ]; then
-    log ERROR "Nao foi possivel ler a versao de '$OPENCODE_BIN' — o binario existe e e executavel?"
-    exit 1
+    if [ -f "$OPENCODE_V2_PREFIX/package.json" ]; then
+        BROKEN_INSTALL="true"
+        CURRENT="0.0.0"
+        if [ "$CHECK_ONLY" = "true" ]; then
+            log WARN "Instalacao atual ilegivel (binario ausente/quebrado)."
+        else
+            log WARN "Versao instalada ilegivel (binario ausente/quebrado) — o update vai reparar a instalacao."
+        fi
+    else
+        log ERROR "Nao foi possivel ler a versao de '$OPENCODE_BIN' — o binario existe e e executavel?"
+        exit 1
+    fi
 fi
-log INFO "OpenCode V2 instalado: v$CURRENT"
+if [ "$BROKEN_INSTALL" = "true" ]; then
+    log INFO "OpenCode V2 instalado: ilegivel (binario ausente/quebrado)."
+else
+    log INFO "OpenCode V2 instalado: v$CURRENT"
+fi
 
 if ! LATEST="$(latest_version)" || [ -z "$LATEST" ]; then
     log ERROR "Nao foi possivel resolver a versao @latest do OpenCode V2."
@@ -191,7 +210,11 @@ if [ "$CURRENT" = "$LATEST" ]; then
 fi
 
 if [ "$CHECK_ONLY" = "true" ]; then
-    log INFO "Atualizacao disponivel: v$CURRENT -> v$LATEST (nenhuma alteracao feita; --check)."
+    if [ "$BROKEN_INSTALL" = "true" ]; then
+        log INFO "Reparo disponivel: ilegivel -> v$LATEST (nenhuma alteracao feita; --check)."
+    else
+        log INFO "Atualizacao disponivel: v$CURRENT -> v$LATEST (nenhuma alteracao feita; --check)."
+    fi
     exit 0
 fi
 
@@ -199,7 +222,11 @@ fi
 # Default S (Enter/vazio). stdin NAO-terminal nao pergunta e prossegue
 # (convencao do bin/opencode-tunnel.sh); --yes pula a pergunta.
 if [ "$ASSUME_YES" != "true" ] && [ -t 0 ]; then
-    printf 'Atualizar o OpenCode V2 de v%s para v%s? [S/n] ' "$CURRENT" "$LATEST"
+    if [ "$BROKEN_INSTALL" = "true" ]; then
+        printf 'Reparar o OpenCode V2 (instalacao ilegivel) para v%s? [S/n] ' "$LATEST"
+    else
+        printf 'Atualizar o OpenCode V2 de v%s para v%s? [S/n] ' "$CURRENT" "$LATEST"
+    fi
     read -r REPLY || REPLY=""
     case "$REPLY" in
         n|N)
@@ -210,7 +237,7 @@ if [ "$ASSUME_YES" != "true" ] && [ -t 0 ]; then
     unset REPLY
 fi
 
-# --- 4. Guard do prefixo -----------------------------------------------------
+# --- 4. Guards do prefixo e do ambiente --------------------------------------
 
 if [ ! -d "$OPENCODE_V2_PREFIX" ] || [ ! -f "$OPENCODE_V2_PREFIX/package.json" ]; then
     log ERROR "Prefixo npm do V2 invalido: $OPENCODE_V2_PREFIX (esperado package.json)."
@@ -218,14 +245,39 @@ if [ ! -d "$OPENCODE_V2_PREFIX" ] || [ ! -f "$OPENCODE_V2_PREFIX/package.json" ]
     exit 1
 fi
 
-# --- 5. Instalar @latest no prefixo -----------------------------------------
+# O postinstall do @opencode/cli resolve a plataforma via `os.platform()`:
+# sem o shim (que forca `linux`) ele procura o binario android-arm64 e aborta.
+# O shim NAO e do npm (o install nao o remove) e vive na raiz do prefixo.
+# Fato medido 11/12/2026 (docs/opencode-v2-migration-notes.md §12.13).
+SHIM="$OPENCODE_V2_PREFIX/.termux-os-linux-shim.cjs"
+if [ ! -f "$SHIM" ]; then
+    log ERROR "Prefixo sem .termux-os-linux-shim.cjs ($SHIM) — o postinstall nao resolveria a plataforma linux."
+    exit 1
+fi
+if ! command -v node >/dev/null 2>&1; then
+    log ERROR "'node' nao encontrado no PATH — o postinstall manual do @opencode/cli nao pode rodar."
+    exit 1
+fi
+
+# --- 5. Instalar a versao resolvida no prefixo -------------------------------
+# Pinar AMBOS os pacotes na MESMA versao resolvida (`@$LATEST`, nao `@latest`
+# independente): o resolveBinary() do postinstall exige versao identica — tags
+# divergentes (lag de registry) fariam o fallback interno do postinstall rodar
+# npm SEM `--force` -> EBADPLATFORM. Se a plataforma ainda nao tiver a versao,
+# o npm falha na RESOLUCAO (ETARGET) ANTES de tocar o prefixo — falha limpa,
+# sem estado quebrado.
+# `--force`: o npm resolvido dentro do proot e o do TERMUX (os=android) e
+# rejeita @opencode/cli com EBADPLATFORM (wanted darwin/linux/win32) — fato
+# medido 11/12/2026. `--ignore-scripts`: o npm 11 tem o gate `allowScripts`
+# (postinstall nao roda sem aprovacao) — o postinstall roda MANUALMENTE abaixo
+# com NODE_OPTIONS apontando para o shim linux.
 # `--no-fund --no-audit`: saida enxuta e sem chamadas extras ao registry.
-log INFO "Instalando @opencode/cli@latest + @opencode/cli-linux-arm64@latest em $OPENCODE_V2_PREFIX..."
+log INFO "Instalando @opencode/cli@$LATEST + @opencode/cli-linux-arm64@$LATEST em $OPENCODE_V2_PREFIX..."
 INSTALL_OUT="$(
     (
         cd "$OPENCODE_V2_PREFIX" \
-            && npm install --no-fund --no-audit \
-                @opencode/cli@latest @opencode/cli-linux-arm64@latest
+            && npm install --force --ignore-scripts --no-fund --no-audit \
+                "@opencode/cli@$LATEST" "@opencode/cli-linux-arm64@$LATEST"
     ) 2>&1
 )"
 INSTALL_RC=$?
@@ -238,7 +290,39 @@ if [ "$INSTALL_RC" -ne 0 ]; then
 fi
 log OK "npm install concluido."
 
-# --- 6. Verificar a versao EFETIVA do binario --------------------------------
+# --- 6. Postinstall manual com o shim linux ----------------------------------
+# O `--ignore-scripts` pulou o postinstall (gate allowScripts do npm 11); ele
+# e o que MATERIALIZA o binario (hardlink do pacote linux-arm64 -> bin/opencode.exe,
+# chmod 755). Sem o shim, `os.platform()` retorna "android" e o postinstall
+# aborta procurando @opencode/cli-android-arm64 — fato medido 11/12/2026
+# (docs/opencode-v2-migration-notes.md §12.13).
+CLI_DIR="$OPENCODE_V2_PREFIX/node_modules/@opencode/cli"
+if [ ! -f "$CLI_DIR/postinstall.mjs" ]; then
+    log WARN "postinstall.mjs ausente em $CLI_DIR (layout do pacote mudou?) — seguindo para a verificacao do binario."
+else
+    log INFO "Materializando o binario (postinstall com shim linux)..."
+    POSTINSTALL_OUT="$(
+        (
+            cd "$CLI_DIR" \
+                && NODE_OPTIONS="--require $SHIM" node ./postinstall.mjs
+        ) 2>&1
+    )"
+    POSTINSTALL_RC=$?
+    if [ "$POSTINSTALL_RC" -ne 0 ]; then
+        log ERROR "postinstall falhou (rc=$POSTINSTALL_RC) — abortando sem gravar o opencode-version.txt."
+        log ERROR "A instalacao pode ter ficado SEM binario (o tarball do @opencode/cli nao o contem)."
+        log ERROR "Rodar 'opencode_update' de novo REPARA a instalacao (binario ilegivel nao bloqueia o update)."
+        log ERROR "Manual: cd $OPENCODE_V2_PREFIX && npm install --force --ignore-scripts \"@opencode/cli@$LATEST\" \"@opencode/cli-linux-arm64@$LATEST\""
+        log ERROR "Manual: (cd node_modules/@opencode/cli && NODE_OPTIONS=\"--require $SHIM\" node ./postinstall.mjs)"
+        while IFS= read -r line; do
+            [ -n "$line" ] && log WARN "  postinstall: $line"
+        done <<< "$(printf '%s\n' "$POSTINSTALL_OUT" | tail -n 10)"
+        exit 1
+    fi
+    log OK "Postinstall concluido."
+fi
+
+# --- 7. Verificar a versao EFETIVA do binario --------------------------------
 # npm pode concluir com o symlink apontando para outro prefixo: a verificacao
 # pos-install e o gate de que o binario realmente mudou.
 if ! NEW="$(read_version)" || [ -z "$NEW" ]; then
@@ -253,7 +337,7 @@ if [ "$NEW" != "$LATEST" ]; then
 fi
 log OK "Binario atualizado: v$NEW."
 
-# --- 7. Gravar a versao INSTALADA (arquivo auditavel) ------------------------
+# --- 8. Gravar a versao INSTALADA (arquivo auditavel) ------------------------
 mkdir -p "$(dirname "$VERSION_FILE")"
 if printf '%s\n' "$NEW" > "$VERSION_FILE" 2>/dev/null; then
     log OK "Versao instalada gravada em $VERSION_FILE — atualize o arquivo versionado (commit) se necessario."
@@ -261,7 +345,7 @@ else
     log WARN "Nao foi possivel gravar $VERSION_FILE (a instalacao em si foi concluida)."
 fi
 
-# --- 8. Aviso final ----------------------------------------------------------
+# --- 9. Aviso final ----------------------------------------------------------
 # O daemon VIVO mantem o binario antigo em memoria ate reiniciar.
 log WARN "Reinicie o tunel para aplicar a nova versao: opencode_tunnel_stop && opencode_tunnel"
 exit 0

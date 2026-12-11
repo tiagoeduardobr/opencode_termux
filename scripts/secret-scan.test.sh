@@ -1534,11 +1534,12 @@ else
     printf '      saida: %s\n' "$OUT_LIMPAR"
 fi
 
-# ── 40. opencode-update: update hermetico (stubs de npm e do binario) ───────
-# O script roda com REPO e prefixo npm temporarios; `opencode2-latest` e `npm`
-# sao stubs no PATH (nunca tocam o prefixo real nem a rede). O stub do binario
-# responde `--version` lendo um arquivo de estado do sandbox; o stub do npm
-# registra `pwd`+args e "instala" a nova versao gravando-a no estado.
+# ── 40. opencode-update: update hermetico (stubs de npm, node e do binario) ──
+# O script roda com REPO e prefixo npm temporarios; `opencode2-latest`, `npm` e
+# `node` sao stubs no PATH (nunca tocam o prefixo real nem a rede). O stub do
+# binario responde `--version` lendo um arquivo de estado do sandbox; o stub do
+# npm registra `pwd`+args e "instala" a nova versao gravando-a no estado; o
+# stub de node registra o postinstall manual (cwd/NODE_OPTIONS/args).
 UPDATE_SH="$SCRIPT_DIR/../bin/opencode-update.sh"
 
 # update_stubs <sbx> [<npm_install_rc>] [<install_mode>] — (re)escreve os stubs
@@ -1546,6 +1547,8 @@ UPDATE_SH="$SCRIPT_DIR/../bin/opencode-update.sh"
 #   - write (default): "instala" a versao alvo em OPENCODE_UPDATE_INSTALL_TARGET
 #     (arquivo; quando ausente/vazio usa a versao do registry/`latest`);
 #   - noop: retorna rc=0 SEM mudar a versao do binario (para o gate pos-install).
+# O stub de `node` (default rc=0) registra o postinstall: cwd, NODE_OPTIONS e
+# args — T7 assere o shim no NODE_OPTIONS e T8 o sobrescreve com falha.
 update_stubs() {
     local sbx="$1" npm_rc="${2:-0}" install_mode="${3:-write}"
     {
@@ -1570,25 +1573,39 @@ update_stubs() {
         printf '%s\n' 'esac'
         printf '%s\n' 'exit 0'
     } > "$sbx/bin/npm"
-    chmod +x "$sbx/bin/opencode2-latest" "$sbx/bin/npm"
+    {
+        printf '%s\n' '#!/usr/bin/env bash'
+        printf '%s\n' 'printf "cwd=%s node_options=%s args=%s\n" "$PWD" "${NODE_OPTIONS:-}" "$*" >> "${OPENCODE_UPDATE_NODE_LOG:?}"'
+        printf '%s\n' 'exit 0'
+    } > "$sbx/bin/node"
+    chmod +x "$sbx/bin/opencode2-latest" "$sbx/bin/npm" "$sbx/bin/node"
 }
 
 # update_sandbox <nome> — repo temporario com copia portatil do script, prefixo
-# npm com package.json, estado/historico do npm e HOME isolado.
+# npm com package.json + shim linux + postinstall.mjs dummy (o stub de node nao
+# executa o arquivo: a EXISTENCIA e o que o script checa), estado/historico do
+# npm/node e HOME isolado.
 update_sandbox() {
     local sbx="$WORK/update-$1"
-    mkdir -p "$sbx/repo/bin" "$sbx/repo/.config/opencode" "$sbx/bin" "$sbx/prefix" "$sbx/home"
+    mkdir -p "$sbx/repo/bin" "$sbx/repo/.config/opencode" "$sbx/bin" "$sbx/prefix" "$sbx/home" \
+        "$sbx/prefix/node_modules/@opencode/cli"
     write_portable_script "$UPDATE_SH" "$sbx/repo/bin/opencode-update.sh"
     printf '%s\n' '{"dependencies":{"@opencode/cli":"^1.0.0","@opencode/cli-linux-arm64":"^1.0.0"}}' \
         > "$sbx/prefix/package.json"
+    printf '%s\n' '// shim de teste: o stub de node nao executa o postinstall.' \
+        > "$sbx/prefix/.termux-os-linux-shim.cjs"
+    printf '%s\n' '// postinstall dummy (stub): so a existencia importa.' \
+        > "$sbx/prefix/node_modules/@opencode/cli/postinstall.mjs"
     : > "$sbx/npm.log"
+    : > "$sbx/node.log"
     update_stubs "$sbx"
     printf '%s' "$sbx"
 }
 
-# update_run <sbx> [args...] — roda a copia sandbox com o binario/npm stubs no
-# PATH e stdin em /dev/null (nao-interativo). Variaveis absolutas isolam o
-# teste do device REAL (nunca toca o prefixo real nem o version.txt real).
+# update_run <sbx> [args...] — roda a copia sandbox com o binario/npm/node
+# stubs no PATH e stdin em /dev/null (nao-interativo). Variaveis absolutas
+# isolam o teste do device REAL (nunca toca o prefixo real nem o version.txt
+# real).
 update_run() {
     local sbx="$1"; shift
     OUT_UPDATE="$(HOME="$sbx/home" \
@@ -1599,24 +1616,26 @@ update_run() {
         OPENCODE_UPDATE_STATE="$sbx/installed" \
         OPENCODE_UPDATE_LATEST="$sbx/latest" \
         OPENCODE_UPDATE_NPM_LOG="$sbx/npm.log" \
+        OPENCODE_UPDATE_NODE_LOG="$sbx/node.log" \
         OPENCODE_UPDATE_INSTALL_TARGET="${UPDATE_INSTALL_TARGET:-}" \
         bash "$sbx/repo/bin/opencode-update.sh" "$@" </dev/null 2>&1)"
     RC_UPDATE=$?
 }
 
 # T1 — update disponivel (stdin NAO-terminal: nao pergunta e prossegue): o npm
-# install roda NO prefixo com os dois pacotes @latest e o version.txt do
-# sandbox (pre-existente, com drift) recebe a versao nova.
+# install roda NO prefixo com os DOIS pacotes pinados na versao resolvida
+# (cli + linux-arm64 @$LATEST) e o version.txt do sandbox (pre-existente, com
+# drift) recebe a versao nova.
 SBX_U1="$(update_sandbox u1)"
 printf '2.2.6\n' > "$SBX_U1/installed"
 printf '2.5.1\n' > "$SBX_U1/latest"
 printf '2.0.0\n' > "$SBX_U1/repo/.config/opencode/opencode-version.txt"
 update_run "$SBX_U1"
-UPDATE_INSTALL_LINE="pwd=$SBX_U1/prefix args=install --no-fund --no-audit @opencode/cli@latest @opencode/cli-linux-arm64@latest"
+UPDATE_INSTALL_LINE="pwd=$SBX_U1/prefix args=install --force --ignore-scripts --no-fund --no-audit @opencode/cli@2.5.1 @opencode/cli-linux-arm64@2.5.1"
 if [ "$RC_UPDATE" -eq 0 ] && grep -qF "$UPDATE_INSTALL_LINE" "$SBX_U1/npm.log"; then
-    ok "opencode-update: npm install roda no prefixo com os dois pacotes @latest (rc=0)"
+    ok "opencode-update: npm install roda no prefixo com os dois pacotes pinados na versao resolvida (rc=0)"
 else
-    ko "opencode-update: npm install roda no prefixo com os dois pacotes @latest (rc=0) (exit obtido $RC_UPDATE)"
+    ko "opencode-update: npm install roda no prefixo com os dois pacotes pinados na versao resolvida (rc=0) (exit obtido $RC_UPDATE)"
     printf '      saida: %s\n' "$OUT_UPDATE"
     printf '      npm.log: %s\n' "$(cat "$SBX_U1/npm.log" 2>/dev/null)"
 fi
@@ -1736,6 +1755,206 @@ if [ "$(cat "$SBX_U6/repo/.config/opencode/opencode-version.txt" 2>/dev/null)" =
 else
     ko "opencode-update: version.txt nunca recebe a versao do registry (9.9.9)"
     printf '      version.txt: %s\n' "$(cat "$SBX_U6/repo/.config/opencode/opencode-version.txt" 2>/dev/null)"
+fi
+
+# T7 — postinstall manual: o npm install usa --force --ignore-scripts, PINA a
+# versao resolvida nos dois pacotes (sem `@latest` no argv) e o
+# `node ./postinstall.mjs` roda com cwd = node_modules/@opencode/cli e
+# NODE_OPTIONS apontando para o shim linux; version.txt recebe a versao.
+SBX_U7="$(update_sandbox u7)"
+printf '2.2.6\n' > "$SBX_U7/installed"
+printf '2.5.1\n' > "$SBX_U7/latest"
+update_run "$SBX_U7" --yes
+UPDATE_INSTALL_LINE7="pwd=$SBX_U7/prefix args=install --force --ignore-scripts --no-fund --no-audit @opencode/cli@2.5.1 @opencode/cli-linux-arm64@2.5.1"
+if [ "$RC_UPDATE" -eq 0 ] \
+    && grep -qF "$UPDATE_INSTALL_LINE7" "$SBX_U7/npm.log" \
+    && ! grep -q 'args=install.*@latest' "$SBX_U7/npm.log"; then
+    ok "opencode-update: npm install pina a versao resolvida nos dois pacotes (sem @latest)"
+else
+    ko "opencode-update: npm install pina a versao resolvida nos dois pacotes (sem @latest) (exit obtido $RC_UPDATE)"
+    printf '      saida: %s\n' "$OUT_UPDATE"
+    printf '      npm.log: %s\n' "$(cat "$SBX_U7/npm.log" 2>/dev/null)"
+fi
+UPDATE_NODE_LINE="cwd=$SBX_U7/prefix/node_modules/@opencode/cli node_options=--require $SBX_U7/prefix/.termux-os-linux-shim.cjs args=./postinstall.mjs"
+if grep -qF "$UPDATE_NODE_LINE" "$SBX_U7/node.log"; then
+    ok "opencode-update: postinstall roda no @opencode/cli com o shim no NODE_OPTIONS"
+else
+    ko "opencode-update: postinstall roda no @opencode/cli com o shim no NODE_OPTIONS"
+    printf '      node.log: %s\n' "$(cat "$SBX_U7/node.log" 2>/dev/null)"
+fi
+if [ "$(cat "$SBX_U7/repo/.config/opencode/opencode-version.txt" 2>/dev/null)" = "2.5.1" ]; then
+    ok "opencode-update: fluxo completo (install+postinstall) grava a versao (rc=0)"
+else
+    ko "opencode-update: fluxo completo (install+postinstall) grava a versao (rc=0)"
+    printf '      version.txt: %s\n' "$(cat "$SBX_U7/repo/.config/opencode/opencode-version.txt" 2>/dev/null)"
+fi
+
+# T8 — postinstall falha (node rc=1): aborta rc=1 citando o postinstall e o
+# version.txt do sandbox NAO e gravado/alterado.
+SBX_U8="$(update_sandbox u8)"
+printf '2.2.6\n' > "$SBX_U8/installed"
+printf '2.5.1\n' > "$SBX_U8/latest"
+printf '2.2.6\n' > "$SBX_U8/repo/.config/opencode/opencode-version.txt"
+{
+    printf '%s\n' '#!/usr/bin/env bash'
+    printf '%s\n' 'printf "cwd=%s node_options=%s args=%s\n" "$PWD" "${NODE_OPTIONS:-}" "$*" >> "${OPENCODE_UPDATE_NODE_LOG:?}"'
+    printf '%s\n' 'exit 1'
+} > "$SBX_U8/bin/node"
+chmod +x "$SBX_U8/bin/node"
+update_run "$SBX_U8" --yes
+if [ "$RC_UPDATE" -eq 1 ] && [[ "$OUT_UPDATE" == *"postinstall falhou"* ]]; then
+    ok "opencode-update: falha do postinstall aborta rc=1"
+else
+    ko "opencode-update: falha do postinstall aborta rc=1 (exit obtido $RC_UPDATE)"
+    printf '      saida: %s\n' "$OUT_UPDATE"
+fi
+if [ "$(cat "$SBX_U8/repo/.config/opencode/opencode-version.txt" 2>/dev/null)" = "2.2.6" ]; then
+    ok "opencode-update: falha do postinstall NAO altera o opencode-version.txt"
+else
+    ko "opencode-update: falha do postinstall NAO altera o opencode-version.txt"
+    printf '      version.txt: %s\n' "$(cat "$SBX_U8/repo/.config/opencode/opencode-version.txt" 2>/dev/null)"
+fi
+
+# T9 — prefixo sem o shim linux: aborta rc=1 ANTES do npm install (mensagem
+# cita o shim) e o version.txt do sandbox permanece intacto.
+SBX_U9="$(update_sandbox u9)"
+printf '2.2.6\n' > "$SBX_U9/installed"
+printf '2.5.1\n' > "$SBX_U9/latest"
+printf '2.2.6\n' > "$SBX_U9/repo/.config/opencode/opencode-version.txt"
+rm -f "$SBX_U9/prefix/.termux-os-linux-shim.cjs"
+update_run "$SBX_U9" --yes
+if [ "$RC_UPDATE" -eq 1 ] && [[ "$OUT_UPDATE" == *".termux-os-linux-shim.cjs"* ]]; then
+    ok "opencode-update: prefixo sem shim aborta rc=1 (mensagem do shim)"
+else
+    ko "opencode-update: prefixo sem shim aborta rc=1 (mensagem do shim) (exit obtido $RC_UPDATE)"
+    printf '      saida: %s\n' "$OUT_UPDATE"
+fi
+if ! grep -q 'args=install' "$SBX_U9/npm.log" \
+    && [ "$(cat "$SBX_U9/repo/.config/opencode/opencode-version.txt" 2>/dev/null)" = "2.2.6" ]; then
+    ok "opencode-update: sem shim NAO roda npm install e nao toca o version.txt"
+else
+    ko "opencode-update: sem shim NAO roda npm install e nao toca o version.txt"
+    printf '      npm.log: %s\n' "$(cat "$SBX_U9/npm.log" 2>/dev/null)"
+    printf '      version.txt: %s\n' "$(cat "$SBX_U9/repo/.config/opencode/opencode-version.txt" 2>/dev/null)"
+fi
+
+# T10 — instalacao QUEBRADA (binario sem `--version`) + prefixo valido: o
+# update PROSSEGUE e REPARA (npm install + postinstall chamados), grava a
+# versao e emite o WARN de versao ilegivel; rc=0. (O tarball do @opencode/cli
+# nao contem o executavel: sem o postinstall nao ha binario.)
+SBX_U10="$(update_sandbox u10)"
+printf '2.5.1\n' > "$SBX_U10/latest"
+printf '2.0.0\n' > "$SBX_U10/repo/.config/opencode/opencode-version.txt"
+update_run "$SBX_U10" --yes
+if [ "$RC_UPDATE" -eq 0 ] \
+    && grep -q 'args=install --force --ignore-scripts ' "$SBX_U10/npm.log" \
+    && [[ "$OUT_UPDATE" == *"ilegivel"* ]]; then
+    ok "opencode-update: instalacao quebrada nao bloqueia o update (reparo prossegue, rc=0)"
+else
+    ko "opencode-update: instalacao quebrada nao bloqueia o update (reparo prossegue, rc=0) (exit obtido $RC_UPDATE)"
+    printf '      saida: %s\n' "$OUT_UPDATE"
+    printf '      npm.log: %s\n' "$(cat "$SBX_U10/npm.log" 2>/dev/null)"
+fi
+if grep -q 'args=./postinstall.mjs' "$SBX_U10/node.log"; then
+    ok "opencode-update: instalacao quebrada e reparada pelo postinstall manual"
+else
+    ko "opencode-update: instalacao quebrada e reparada pelo postinstall manual"
+    printf '      node.log: %s\n' "$(cat "$SBX_U10/node.log" 2>/dev/null)"
+fi
+if [ "$(cat "$SBX_U10/repo/.config/opencode/opencode-version.txt" 2>/dev/null)" = "2.5.1" ]; then
+    ok "opencode-update: reparo grava a versao instalada"
+else
+    ko "opencode-update: reparo grava a versao instalada"
+    printf '      version.txt: %s\n' "$(cat "$SBX_U10/repo/.config/opencode/opencode-version.txt" 2>/dev/null)"
+fi
+
+# T11 — mesmo cenario com `--check`: rc=0, reporta ilegivel/reparo disponivel,
+# NAO roda npm install e NAO altera o version.txt.
+SBX_U11="$(update_sandbox u11)"
+printf '2.5.1\n' > "$SBX_U11/latest"
+printf '2.2.6\n' > "$SBX_U11/repo/.config/opencode/opencode-version.txt"
+update_run "$SBX_U11" --check
+if [ "$RC_UPDATE" -eq 0 ] \
+    && [[ "$OUT_UPDATE" == *"ilegivel"* ]] \
+    && [[ "$OUT_UPDATE" == *"Reparo disponivel: ilegivel -> v2.5.1"* ]]; then
+    ok "opencode-update: --check reporta instalacao ilegivel e reparo disponivel (rc=0)"
+else
+    ko "opencode-update: --check reporta instalacao ilegivel e reparo disponivel (rc=0) (exit obtido $RC_UPDATE)"
+    printf '      saida: %s\n' "$OUT_UPDATE"
+fi
+if ! grep -q 'args=install' "$SBX_U11/npm.log" \
+    && [ "$(cat "$SBX_U11/repo/.config/opencode/opencode-version.txt" 2>/dev/null)" = "2.2.6" ]; then
+    ok "opencode-update: --check de reparo NAO instala e nao toca o version.txt"
+else
+    ko "opencode-update: --check de reparo NAO instala e nao toca o version.txt"
+    printf '      npm.log: %s\n' "$(cat "$SBX_U11/npm.log" 2>/dev/null)"
+    printf '      version.txt: %s\n' "$(cat "$SBX_U11/repo/.config/opencode/opencode-version.txt" 2>/dev/null)"
+fi
+
+# T12 — binario quebrado + prefixo INVALIDO (sem package.json): mantem o abort
+# antigo (rc=1, mensagem de leitura da versao) e nao roda npm install.
+SBX_U12="$(update_sandbox u12)"
+printf '2.5.1\n' > "$SBX_U12/latest"
+printf '2.2.6\n' > "$SBX_U12/repo/.config/opencode/opencode-version.txt"
+rm -f "$SBX_U12/prefix/package.json"
+update_run "$SBX_U12" --yes
+if [ "$RC_UPDATE" -eq 1 ] && [[ "$OUT_UPDATE" == *"Nao foi possivel ler a versao"* ]]; then
+    ok "opencode-update: binario quebrado com prefixo invalido aborta rc=1"
+else
+    ko "opencode-update: binario quebrado com prefixo invalido aborta rc=1 (exit obtido $RC_UPDATE)"
+    printf '      saida: %s\n' "$OUT_UPDATE"
+fi
+if ! grep -q 'args=install' "$SBX_U12/npm.log" \
+    && [ "$(cat "$SBX_U12/repo/.config/opencode/opencode-version.txt" 2>/dev/null)" = "2.2.6" ]; then
+    ok "opencode-update: prefixo invalido NAO roda npm install e nao toca o version.txt"
+else
+    ko "opencode-update: prefixo invalido NAO roda npm install e nao toca o version.txt"
+    printf '      npm.log: %s\n' "$(cat "$SBX_U12/npm.log" 2>/dev/null)"
+fi
+
+# T13 — guard do `node`: PATH minimo SEM node → aborta rc=1 antes do install.
+# O minbin tem symlinks dos utilitarios usados ate o guard (bash/cat/dirname/
+# head/tr/grep) + os stubs de npm/binario, mas NAO tem node.
+SBX_U13="$(update_sandbox u13)"
+printf '2.2.6\n' > "$SBX_U13/installed"
+printf '2.5.1\n' > "$SBX_U13/latest"
+mkdir -p "$SBX_U13/minbin"
+for tool in bash cat dirname grep head tr; do
+    ln -s "$(command -v "$tool")" "$SBX_U13/minbin/$tool"
+done
+cp "$SBX_U13/bin/npm" "$SBX_U13/bin/opencode2-latest" "$SBX_U13/minbin/"
+OUT_UPDATE="$(HOME="$SBX_U13/home" PATH="$SBX_U13/minbin" \
+    OPENCODE_BIN="opencode2-latest" \
+    OPENCODE_V2_PREFIX="$SBX_U13/prefix" \
+    OPENCODE_UPDATE_STATE="$SBX_U13/installed" \
+    OPENCODE_UPDATE_LATEST="$SBX_U13/latest" \
+    OPENCODE_UPDATE_NPM_LOG="$SBX_U13/npm.log" \
+    OPENCODE_UPDATE_NODE_LOG="$SBX_U13/node.log" \
+    bash "$SBX_U13/repo/bin/opencode-update.sh" --yes </dev/null 2>&1)"
+RC_UPDATE=$?
+if [ "$RC_UPDATE" -eq 1 ] && [[ "$OUT_UPDATE" == *"'node' nao encontrado"* ]] \
+    && ! grep -q 'args=install' "$SBX_U13/npm.log"; then
+    ok "opencode-update: guard node ausente aborta rc=1 antes do npm install"
+else
+    ko "opencode-update: guard node ausente aborta rc=1 antes do npm install (exit obtido $RC_UPDATE)"
+    printf '      saida: %s\n' "$OUT_UPDATE"
+fi
+
+# T14 — postinstall.mjs ausente (layout do pacote mudou): WARN e segue para a
+# verificacao do binario (que decide); rc=0 neste sandbox (npm "materializou" o
+# estado) e o node NAO e invocado.
+SBX_U14="$(update_sandbox u14)"
+printf '2.2.6\n' > "$SBX_U14/installed"
+printf '2.5.1\n' > "$SBX_U14/latest"
+rm -f "$SBX_U14/prefix/node_modules/@opencode/cli/postinstall.mjs"
+update_run "$SBX_U14" --yes
+if [ "$RC_UPDATE" -eq 0 ] && [[ "$OUT_UPDATE" == *"postinstall.mjs ausente"* ]] \
+    && [ ! -s "$SBX_U14/node.log" ]; then
+    ok "opencode-update: postinstall.mjs ausente gera WARN e segue (node nao chamado)"
+else
+    ko "opencode-update: postinstall.mjs ausente gera WARN e segue (node nao chamado) (exit obtido $RC_UPDATE)"
+    printf '      saida: %s\n' "$OUT_UPDATE"
+    printf '      node.log: %s\n' "$(cat "$SBX_U14/node.log" 2>/dev/null)"
 fi
 
 # ── Resumo ──────────────────────────────────────────────────────────────────
