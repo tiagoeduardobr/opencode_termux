@@ -76,6 +76,10 @@ SERVICE_CONFIG_FILE="$SECRET_DIR/service-config.json"
 # Status consultavel APOS o launcher encerrar (FIND-015): o `warn` sozinho
 # degrada o MCP `render` em silencio. Nao e removido no cleanup.
 STATUS_FILE="$SECRET_DIR/status.txt"
+# RENDER_API_KEY em arquivo DEDICADO fora do repo (600, chave CRUA em UMA
+# linha — sem `export`, sem aspas). Criado e mantido pelo USUARIO: o launcher
+# NUNCA o cria, move nem apaga (nenhuma migracao automatica dos shell rc).
+RENDER_KEY_FILE="$SECRET_DIR/render-api-key"
 
 # DB ISOLADO por invocacao: sem OPENCODE_DB, o daemon do service
 # mode do V2 resolve `~/.local/share/opencode/opencode.db` — o DB padrao
@@ -132,7 +136,15 @@ HANDOFF_PASSWORD="/tmp/opencode_tunnel_password.txt"
 
 # Origem EXPLICITA do RENDER_API_KEY: o launcher roda dentro do proot, onde o
 # shell do Termux NAO e carregado.
-RENDER_KEY_FILES=("/root/.bashrc" "/root/.profile")
+#
+# Proveniencia (11/12/2026): o arquivo dedicado ($RENDER_KEY_FILE, fora do
+# repo, 600) e a origem PREFERENCIAL — a rotacao da chave vira "editar 1
+# arquivo". Os shell rc (/root/.bashrc, /root/.profile) sao sourced em TODO
+# shell interativo, enquanto o arquivo dedicado so o launcher le; os rc files
+# PERMANECEM como fallback porque tambem resolvem o placeholder
+# `{env:RENDER_API_KEY}` do config global para shells interativos (TUI direto
+# no terminal) — NAO remove-los.
+RENDER_KEY_FILES=("$RENDER_KEY_FILE" "/root/.bashrc" "/root/.profile")
 
 # Porta do service mode: default do canal `latest` = 49374.
 DEFAULT_SERVICE_PORT="49374"
@@ -540,10 +552,15 @@ resolve_ntfy_topic() {
     return 0
 }
 
-# Extrai o RENDER_API_KEY de um arquivo de shell do proot (/root/.bashrc ou
-# /root/.profile). Nao imprime o valor.
-# Leitura via python3 (FIND-014): tolera comentario inline, aspas simples e
-# duplas e a forma `export RENDER_API_KEY=...` indentada dentro de um `if`.
+# Extrai o RENDER_API_KEY de uma origem consultada pelo launcher. Nao imprime
+# o valor. Dois formatos:
+#   - shell rc (/root/.bashrc, /root/.profile): linha
+#     `export RENDER_API_KEY=...` — tolera comentario inline, aspas simples e
+#     duplas e a forma indentada dentro de um `if` (FIND-014).
+#   - arquivo dedicado ($RENDER_KEY_FILE): conteudo CRU em UMA linha (sem
+#     `export`, sem aspas) — o valor e a linha inteira trimada de
+#     whitespace/newline. Vazio/só-whitespace ou multi-linha -> ausente
+#     (exit 1; o loop segue para as proximas origens).
 extract_render_api_key() {
     local file="$1" mode=""
     [ -f "$file" ] || return 1
@@ -557,14 +574,27 @@ import sys
 
 path = sys.argv[1]
 value = ""
+saw_assignment = False
 try:
     with open(path, encoding="utf-8", errors="replace") as handle:
-        for line in handle:
+        lines = handle.readlines()
+        for line in lines:
             match = re.match(r"^\s*(?:export\s+)?RENDER_API_KEY\s*=\s*(.*)$", line)
             if match:
+                saw_assignment = True
                 value = match.group(1)
 except OSError:
     sys.exit(1)
+
+# Sem atribuicao no formato shell rc -> tenta o formato dedicado (conteudo
+# cru). A presenca do regex decide o formato: um arquivo rc com atribuicao
+# vazia NAO cai no raw (evita virar valor lixo).
+if not saw_assignment:
+    raw = "".join(lines).strip()
+    if not raw or "\n" in raw:
+        sys.exit(1)
+    sys.stdout.write(raw)
+    raise SystemExit
 
 value = value.strip()
 if not value:
@@ -1447,16 +1477,28 @@ check_route_preserved "$EXPECTED_ROUTE" "service set password"
 
 RENDER_API_KEY=""
 RENDER_KEY_SOURCE=""
+# O arquivo dedicado e mantido pelo USUARIO: vazio/só-whitespace e tratado
+# como AUSENTE (o loop abaixo segue para os shell rc). Log informativo SEM
+# expor o valor.
+if [ -f "$RENDER_KEY_FILE" ] \
+    && [ -z "$(tr -d '[:space:]' < "$RENDER_KEY_FILE" 2>/dev/null || true)" ]; then
+    log_info "Arquivo dedicado $RENDER_KEY_FILE vazio/só-whitespace — tratado como ausente; seguindo para os shell rc."
+fi
 for key_file in "${RENDER_KEY_FILES[@]}"; do
     if [ -z "$RENDER_API_KEY" ]; then
         if RENDER_API_KEY="$(extract_render_api_key "$key_file")"; then
-            RENDER_KEY_SOURCE="$key_file"
+            if [ "$key_file" = "$RENDER_KEY_FILE" ]; then
+                RENDER_KEY_SOURCE="arquivo dedicado $RENDER_KEY_FILE"
+                RENDER_API_KEY_STATUS="present (arquivo dedicado $RENDER_KEY_FILE)"
+            else
+                RENDER_KEY_SOURCE="shell rc $key_file"
+                RENDER_API_KEY_STATUS="present (shell rc $key_file)"
+            fi
         fi
     fi
 done
 
 if [ -n "$RENDER_API_KEY" ]; then
-    RENDER_API_KEY_STATUS="present"
     log_info "RENDER_API_KEY obtido de $RENDER_KEY_SOURCE (nao e lido do .env do repo)."
     run_critical "$OPENCODE_BIN" service set env RENDER_API_KEY -- "$RENDER_API_KEY"
     # Redige os dois segredos do log do V2 (FIND-002): o CLI acabou de logar o
@@ -1475,10 +1517,10 @@ else
     if [ -n "$EFFECTIVE_RENDER_KEY" ]; then
         RENDER_KEY_SOURCE="${RENDER_KEY_FILES[*]}"
         RENDER_API_KEY_STATUS="stale (persistido em $SERVICE_CONFIG_FILE; ausente em $RENDER_KEY_SOURCE)"
-        log_warn "RENDER_API_KEY ausente em ${RENDER_KEY_FILES[*]} mas PRESENTE no service.json restaurado (persistido em $SERVICE_CONFIG_FILE) — 'service set env' PULADO; o daemon sobe com a chave obsoleta (status: stale)."
+        log_warn "RENDER_API_KEY ausente nas origens consultadas (arquivo dedicado + shell rc: ${RENDER_KEY_FILES[*]}) mas PRESENTE no service.json restaurado (persistido em $SERVICE_CONFIG_FILE) — 'service set env' PULADO; o daemon sobe com a chave obsoleta (status: stale)."
     else
         RENDER_API_KEY_STATUS="missing"
-        log_warn "RENDER_API_KEY nao encontrado em ${RENDER_KEY_FILES[*]} — 'service set env' PULADO (o MCP 'render' vai falhar no daemon)."
+        log_warn "RENDER_API_KEY nao encontrado em nenhuma origem consultada (arquivo dedicado + shell rc: ${RENDER_KEY_FILES[*]}) — 'service set env' PULADO (o MCP 'render' vai falhar no daemon)."
     fi
     unset EFFECTIVE_RENDER_KEY
     REDACTED_VALUES="$(redact_v2_log_values "$SERVER_PASSWORD" || true)"

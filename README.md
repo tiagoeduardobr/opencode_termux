@@ -384,6 +384,8 @@ Variáveis (via `.env` ou env var):
 | `OPENCODE_TUNNEL_SECRET_DIR` | `/root/.local/share/opencode-tunnel` | Segredos, route, status e log do launcher (fora do repo, `600`) |
 | `OPENCODE_TUNNEL_DB` | `$SECRET_DIR/opencode.db` | DB isolado por invocação (`OPENCODE_DB` do daemon) |
 
+A `RENDER_API_KEY` é lida preferencialmente do arquivo dedicado `$OPENCODE_TUNNEL_SECRET_DIR/render-api-key` (`600`, chave crua em uma linha — rotação = editar esse arquivo); fallback: `/root/.bashrc`/`/root/.profile`.
+
 ### `bin/opencode-tunnel.sh`
 
 Wrapper Termux fire-and-forget: valida pré-requisitos, remove handoffs de execuções anteriores (evita falso-verde), adquiri wake lock, sobe o proot com o launcher (`disown` + PID file), espera os 3 handoffs (até 90s, modo `600`) em paths fixos (`$PREFIX/tmp/opencode_tunnel_{url,pair,password}.txt`) e entrega a notificação local — o botão "Copiar senha" lê o handoff no toque; a senha TAMBÉM vai no corpo da notificação ntfy (tópico aleatório = credencial — decisão 07/12/2026, ver `run-opentunnel.sh`).

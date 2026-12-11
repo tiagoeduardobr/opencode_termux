@@ -1957,6 +1957,189 @@ else
     printf '      node.log: %s\n' "$(cat "$SBX_U14/node.log" 2>/dev/null)"
 fi
 
+# ── 41. RENDER_API_KEY: arquivo dedicado + fallback nos shell rc ───────────
+# Origens consultadas em ordem: arquivo dedicado ($SECRET_DIR/render-api-key,
+# cru em 1 linha), depois /root/.bashrc e /root/.profile (formato `export`).
+# No suite um shim de python3 REESCREVE os paths fixos dos rc (/root/...) para
+# os equivalentes do sandbox — os REAIS nunca sao abertos — e registra cada
+# consulta (probe). O stub do binario registra $1..$4 (NUNCA o valor) e
+# captura o valor de `service set env` em arquivo do WORK antes de falhar
+# (aborta o launcher sem handoffs/daemon). Valores NUNCA impressos: as
+# assercoes comparam por igualdade.
+RENDER_KEY_DEDICATED="rnd_$(printf 'D%.0s' {1..20})"
+RENDER_KEY_BASHRC="rnd_$(printf 'B%.0s' {1..20})"
+RENDER_KEY_PROFILE="rnd_$(printf 'P%.0s' {1..20})"
+RENDER_SUFFIX="_API""_KEY"
+RENDER_REAL_PY3="$(command -v python3)"
+
+render_sandbox() {
+    local nome="$1"
+    local sbx="$WORK/render-$nome"
+    mkdir -p "$sbx/home/.config/opencode" "$sbx/secret" "$sbx/rc" \
+        "$sbx/bin" "$sbx/pyshim"
+    # Config global do sandbox na forma NAO-literal (placeholder): o
+    # saneamento nao o altera e o guard de integridade passa.
+    printf '{"%s%s":"{env:%s%s}"}\n' \
+        'RENDER' "$RENDER_SUFFIX" 'RENDER' "$RENDER_SUFFIX" \
+        > "$sbx/home/.config/opencode/opencode.jsonc"
+    # Route do sandbox: o stub nao escreve o service.json; `restore_route`
+    # persiste a route do arquivo e o guard `check_route_preserved` passa.
+    printf 'sandbroute1\n' > "$sbx/secret/route"
+    # Stub do binario do V2: `service set password` OK; `service set env`
+    # captura o valor (6o arg) e falha — aborta o launcher no ponto medido.
+    printf '%s\n' \
+        '#!/usr/bin/env bash' \
+        'printf "%s %s %s %s\n" "${1:-}" "${2:-}" "${3:-}" "${4:-}" >> "${STUB_LOG:?}"' \
+        'if [ "${1:-}" = "service" ] && [ "${2:-}" = "set" ] && [ "${3:-}" = "env" ]; then' \
+        '    printf "%s" "${6:-}" > "${STUB_CAPTURE:?}"' \
+        '    exit 1' \
+        'fi' \
+        'if [ "${1:-}" = "service" ] && [ "${2:-}" = "set" ] && [ "${3:-}" = "password" ]; then' \
+        '    exit 0' \
+        'fi' \
+        'exit 1' > "$sbx/bin/fake-opencode2"
+    chmod +x "$sbx/bin/fake-opencode2"
+    # Shim do python3: redireciona a leitura dos rc (/root/...) para o sandbox
+    # e registra a consulta; todo o resto delega ao python3 REAL.
+    printf '%s\n' \
+        '#!/usr/bin/env bash' \
+        'args=("$@")' \
+        'if [ "${1:-}" = "-" ] && [ -n "${2:-}" ]; then' \
+        '    case "$2" in' \
+        '        /root/.bashrc) args[1]="${SBX_BASHRC:?}"; printf "%s\n" "$2" >> "${SBX_RC_PROBE:?}" ;;' \
+        '        /root/.profile) args[1]="${SBX_PROFILE:?}"; printf "%s\n" "$2" >> "${SBX_RC_PROBE:?}" ;;' \
+        '    esac' \
+        'fi' \
+        'exec "${REAL_PY3:?}" "${args[@]}"' > "$sbx/pyshim/python3"
+    chmod +x "$sbx/pyshim/python3"
+    printf '%s' "$sbx"
+}
+
+render_rc() {
+    # Bloco no formato dos shell rc do device (montado por fragmentos): o
+    # `export` em linha PROPRIA — o extractor casa atribuicao no inicio da
+    # linha (com indentacao), nao depois de `then` na mesma linha.
+    printf 'if [ -z "${RENDER%s:-}" ]; then\n    export RENDER%s=%s\nfi\n' \
+        "$RENDER_SUFFIX" "$RENDER_SUFFIX" "$2" > "$1"
+    chmod 600 "$1"
+}
+
+render_run() {
+    local sbx="$1"
+    OUT_RENDER="$(env \
+        HOME="$sbx/home" \
+        PATH="$sbx/pyshim:$sbx/bin:$PATH" \
+        REAL_PY3="$RENDER_REAL_PY3" \
+        SBX_BASHRC="$sbx/rc/bashrc" \
+        SBX_PROFILE="$sbx/rc/profile" \
+        SBX_RC_PROBE="$sbx/rc-probe" \
+        STUB_LOG="$sbx/stub.log" \
+        STUB_CAPTURE="$sbx/capture" \
+        OPENCODE_BIN="fake-opencode2" \
+        OPENCODE_CONFIG="$SCRIPT_DIR/../opencode.json" \
+        OPENCODE_TUNNEL_SECRET_DIR="$sbx/secret" \
+        OPENCODE_DB="$sbx/opencode.db" \
+        bash "$LAUNCHER" 2>&1)"
+    RC_RENDER=$?
+}
+
+render_leak_free() {
+    local out="$1" val
+    for val in "$RENDER_KEY_DEDICATED" "$RENDER_KEY_BASHRC" "$RENDER_KEY_PROFILE"; do
+        [[ "$out" != *"$val"* ]] || return 1
+    done
+    return 0
+}
+
+# T-A — arquivo dedicado presente: chave lida DO ARQUIVO (rc nem consultado).
+SBX_RA="$(render_sandbox ra)"
+printf '%s\n' "$RENDER_KEY_DEDICATED" > "$SBX_RA/secret/render-api-key"
+chmod 600 "$SBX_RA/secret/render-api-key"
+render_rc "$SBX_RA/rc/bashrc" "$RENDER_KEY_BASHRC"
+render_rc "$SBX_RA/rc/profile" "$RENDER_KEY_PROFILE"
+render_run "$SBX_RA"
+if [ "$RC_RENDER" -ne 0 ] \
+    && [ "$(cat "$SBX_RA/capture" 2>/dev/null)" = "$RENDER_KEY_DEDICATED" ] \
+    && [ ! -e "$SBX_RA/rc-probe" ] \
+    && [[ "$OUT_RENDER" == *"arquivo dedicado"* ]] \
+    && render_leak_free "$OUT_RENDER"; then
+    ok "render-api-key: arquivo dedicado vence e o rc nem e consultado (origem reportada)"
+else
+    ko "render-api-key: arquivo dedicado vence e o rc nem e consultado (exit obtido $RC_RENDER)"
+    printf '      saida: %s\n' "$OUT_RENDER"
+fi
+
+# T-B — arquivo dedicado ausente: fallback para o shell rc (comportamento
+# atual preservado) e o launcher NAO cria o arquivo dedicado.
+SBX_RB="$(render_sandbox rb)"
+render_rc "$SBX_RB/rc/bashrc" "$RENDER_KEY_BASHRC"
+render_rc "$SBX_RB/rc/profile" "$RENDER_KEY_PROFILE"
+render_run "$SBX_RB"
+if [ "$RC_RENDER" -ne 0 ] \
+    && [ "$(cat "$SBX_RB/capture" 2>/dev/null)" = "$RENDER_KEY_BASHRC" ] \
+    && [[ "$OUT_RENDER" == *"shell rc"* ]] \
+    && [ ! -e "$SBX_RB/secret/render-api-key" ] \
+    && render_leak_free "$OUT_RENDER"; then
+    ok "render-api-key: ausente cai no shell rc e o launcher nao cria o arquivo dedicado"
+else
+    ko "render-api-key: ausente cai no shell rc e o launcher nao cria o arquivo dedicado (exit obtido $RC_RENDER)"
+    printf '      saida: %s\n' "$OUT_RENDER"
+fi
+
+# T-C — arquivo dedicado vazio/só-whitespace: tratado como ausente (fallback
+# rc) e o arquivo permanece intocado (o launcher nao move nem apaga).
+SBX_RC_T="$(render_sandbox rct)"
+printf '   \n\t \n' > "$SBX_RC_T/secret/render-api-key"
+chmod 600 "$SBX_RC_T/secret/render-api-key"
+render_rc "$SBX_RC_T/rc/bashrc" "$RENDER_KEY_BASHRC"
+render_rc "$SBX_RC_T/rc/profile" "$RENDER_KEY_PROFILE"
+render_run "$SBX_RC_T"
+if [ "$RC_RENDER" -ne 0 ] \
+    && [ "$(cat "$SBX_RC_T/capture" 2>/dev/null)" = "$RENDER_KEY_BASHRC" ] \
+    && [[ "$OUT_RENDER" == *"tratado como ausente"* ]] \
+    && [ -f "$SBX_RC_T/secret/render-api-key" ] \
+    && render_leak_free "$OUT_RENDER"; then
+    ok "render-api-key: vazio/só-whitespace tratado como ausente e arquivo permanece intocado"
+else
+    ko "render-api-key: vazio/só-whitespace tratado como ausente e arquivo permanece intocado (exit obtido $RC_RENDER)"
+    printf '      saida: %s\n' "$OUT_RENDER"
+fi
+
+# T-D — arquivo dedicado E rc files presentes: o arquivo vence (o marker nos
+# rc não vaza; probe ausente prova que os rc nem foram consultados).
+SBX_RD="$(render_sandbox rd)"
+printf '%s\n' "$RENDER_KEY_DEDICATED" > "$SBX_RD/secret/render-api-key"
+chmod 600 "$SBX_RD/secret/render-api-key"
+render_rc "$SBX_RD/rc/bashrc" "$RENDER_KEY_BASHRC"
+render_rc "$SBX_RD/rc/profile" "$RENDER_KEY_PROFILE"
+render_run "$SBX_RD"
+if [ "$RC_RENDER" -ne 0 ] \
+    && [ "$(cat "$SBX_RD/capture" 2>/dev/null)" = "$RENDER_KEY_DEDICATED" ] \
+    && [ ! -e "$SBX_RD/rc-probe" ] \
+    && render_leak_free "$OUT_RENDER"; then
+    ok "render-api-key: com rc files presentes o arquivo dedicado vence (probe sem consulta rc)"
+else
+    ko "render-api-key: com rc files presentes o arquivo dedicado vence (exit obtido $RC_RENDER)"
+    printf '      saida: %s\n' "$OUT_RENDER"
+fi
+
+# T-E — nenhuma origem: status missing, `service set env` PULADO e o arquivo
+# dedicado nao e criado pelo launcher.
+SBX_RE="$(render_sandbox re)"
+render_run "$SBX_RE"
+if [ "$RC_RENDER" -ne 0 ] \
+    && [ ! -e "$SBX_RE/capture" ] \
+    && ! grep -q 'service set env' "$SBX_RE/stub.log" 2>/dev/null \
+    && [[ "$OUT_RENDER" == *"nao encontrado em nenhuma origem consultada"* ]] \
+    && [[ "$OUT_RENDER" == *"render-api-key"* ]] \
+    && [ ! -e "$SBX_RE/secret/render-api-key" ] \
+    && render_leak_free "$OUT_RENDER"; then
+    ok "render-api-key: sem origens o service set env e pulado e o arquivo dedicado nao e criado"
+else
+    ko "render-api-key: sem origens o service set env e pulado e o arquivo dedicado nao e criado (exit obtido $RC_RENDER)"
+    printf '      saida: %s\n' "$OUT_RENDER"
+fi
+
 # ── Resumo ──────────────────────────────────────────────────────────────────
 printf 'Total: %d | PASS: %d | FAIL: %d\n' \
     "$(( PASS_COUNT + FAIL_COUNT ))" "$PASS_COUNT" "$FAIL_COUNT"

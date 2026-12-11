@@ -90,6 +90,8 @@ sem `exec`. Fluxo:
 7. Notificação ntfy com a URL pública + a senha + o pairing link (one-time, expira ~5 min — útil se lido imediatamente; se expirar, re-rodar `opencode_tunnel` respondendo S) (tópico aleatório persistido em `$SECRET_DIR/ntfy-topic` — o tópico é a credencial; decisão 07/12/2026)
 8. Route persistida fora do repo (`$SECRET_DIR/route`): a URL pública não muda entre execuções; o `service.json` (senha em texto claro) é removido no cleanup
 
+A `RENDER_API_KEY` é lida preferencialmente do **arquivo dedicado** `$OPENCODE_TUNNEL_SECRET_DIR/render-api-key` (`600`, chave crua em uma linha — rotação da chave = editar esse 1 arquivo); fallback: `/root/.bashrc`/`/root/.profile` (permanecem para shells interativos). O launcher NUNCA cria/move o arquivo dedicado. O valor NUNCA é impresso — a origem vai no status (`present (arquivo dedicado …)` / `present (shell rc …)`).
+
 Variáveis (via `.env` ou env var):
 
 | Variável | Default | Descrição |
