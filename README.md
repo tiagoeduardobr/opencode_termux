@@ -384,7 +384,7 @@ Variáveis (via `.env` ou env var):
 | `OPENCODE_TUNNEL_SECRET_DIR` | `/root/.local/share/opencode-tunnel` | Segredos, route, status e log do launcher (fora do repo, `600`) |
 | `OPENCODE_TUNNEL_DB` | `$SECRET_DIR/opencode.db` | DB isolado por invocação (`OPENCODE_DB` do daemon) |
 
-A `RENDER_API_KEY` é lida preferencialmente do arquivo dedicado `$OPENCODE_TUNNEL_SECRET_DIR/render-api-key` (`600`, chave crua em uma linha — rotação = editar esse arquivo); fallback: `/root/.bashrc`/`/root/.profile`.
+A `RENDER_API_KEY` é lida preferencialmente do arquivo dedicado `$OPENCODE_TUNNEL_SECRET_DIR/render-api-key` (`600`, chave crua em uma linha — rotação = editar esse arquivo); fallback: `/root/.bashrc`/`/root/.profile`. Aspas externas **casadas** copiadas dos rc para o arquivo dedicado são removidas na extração (só-aspas = ausente).
 
 ### `bin/opencode-tunnel.sh`
 
