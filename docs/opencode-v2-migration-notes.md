@@ -707,11 +707,11 @@ A pedido do usuário, o corpo da notificação ntfy passou a incluir também o p
 
 **Precedência (11/12/2026):** `RENDER_KEY_FILES=("$RENDER_KEY_FILE" "/root/.bashrc" "/root/.profile")` — o primeiro arquivo que produzir valor vence. O `extract_render_api_key` lida com os dois formatos: linha `export RENDER_API_KEY=...` (rc, regex inalterado) e conteúdo CRU (arquivo dedicado — linha inteira trimada; vazio/só-whitespace ou multi-linha = ausente, com log informativo sem expor valor). A origem é reportada sem expor o valor (`RENDER_KEY_SOURCE`: `arquivo dedicado <path>` vs `shell rc <path>`), no log, no `$SERVICE_START_FILE` e no relatório; os warns `stale`/`missing` mencionam o arquivo dedicado + rc files.
 
-**Formato do arquivo:** a chave CRUA em UMA linha — sem `export`, sem aspas, sem comentário. Se o conteúdo casar o regex de atribuição, o formato rc é aceito (robustez), mas o contrato é cru.
+**Formato do arquivo:** a chave CRUA em UMA linha — sem `export`, sem aspas, sem comentário. Se o conteúdo casar o regex de atribuição, o formato rc é aceito (robustez), mas o contrato é cru. Aspas externas **casadas** copiadas dos rc são removidas também no arquivo dedicado (incidente 11/12/2026; só-aspas = ausente, com fallback rc).
 
 **NÃO-migração automática:** o launcher NUNCA cria, move nem apaga o arquivo dedicado (nenhum segredo é migrado dos rc files pelo launcher) — a criação/rotação é do usuário. Os blocos nos rc files **permanecem**: eles resolvem o placeholder `{env:RENDER_API_KEY}` do config global para shells interativos (TUI direto no terminal) e seguem como fallback do launcher.
 
-**Testes:** §41 do `scripts/secret-scan.test.sh` (T-A..T-E) — herméticos via shim de python3 que reescreve os paths fixos `/root/.*` para o sandbox (os rc REAIS nunca são abertos) e stub do binário que captura o valor de `service set env` por igualdade (NUNCA impresso); cobre precedência, fallback, vazio→ausente, rc nem consultado (probe) e `missing` com `service set env` pulado.
+**Testes:** §41 do `scripts/secret-scan.test.sh` (T-A..T-F; T-F cobre as aspas do incidente) — herméticos via shim de python3 que reescreve os paths fixos `/root/.*` para o sandbox (os rc REAIS nunca são abertos) e stub do binário que captura o valor de `service set env` por igualdade (NUNCA impresso); cobre precedência, fallback, vazio→ausente, rc nem consultado (probe) e `missing` com `service set env` pulado.
 
 ---
 

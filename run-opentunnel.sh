@@ -558,9 +558,9 @@ resolve_ntfy_topic() {
 #     `export RENDER_API_KEY=...` — tolera comentario inline, aspas simples e
 #     duplas e a forma indentada dentro de um `if` (FIND-014).
 #   - arquivo dedicado ($RENDER_KEY_FILE): conteudo CRU em UMA linha (sem
-#     `export`, sem aspas) — o valor e a linha inteira trimada de
-#     whitespace/newline. Vazio/só-whitespace ou multi-linha -> ausente
-#     (exit 1; o loop segue para as proximas origens).
+#     `export`; aspas externas casadas removidas — incidente 11/12/2026,
+#     valor copiado dos rc COM aspas). Vazio/só-whitespace ou multi-linha ->
+#     ausente (exit 1; o loop segue para as proximas origens).
 extract_render_api_key() {
     local file="$1" mode=""
     [ -f "$file" ] || return 1
@@ -592,6 +592,14 @@ except OSError:
 if not saw_assignment:
     raw = "".join(lines).strip()
     if not raw or "\n" in raw:
+        sys.exit(1)
+    # Incidente 11/12/2026: valor copiado dos rc COM aspas ("...") para o
+    # arquivo dedicado. Aspas externas CASADAS sao removidas (espelho do
+    # branch rc; Render keys nao contem aspas). Nao casadas ficam; só aspas
+    # ("") vira vazio -> ausente (exit 1).
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
+        raw = raw[1:-1]
+    if not raw:
         sys.exit(1)
     sys.stdout.write(raw)
     raise SystemExit

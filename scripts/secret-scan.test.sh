@@ -1969,6 +1969,9 @@ fi
 RENDER_KEY_DEDICATED="rnd_$(printf 'D%.0s' {1..20})"
 RENDER_KEY_BASHRC="rnd_$(printf 'B%.0s' {1..20})"
 RENDER_KEY_PROFILE="rnd_$(printf 'P%.0s' {1..20})"
+# T-F: valores citados por aspas (incidente 11/12/2026 — copia dos rc COM aspas).
+RENDER_KEY_F_DQ="rnd_$(printf 'F%.0s' {1..20})"
+RENDER_KEY_F_SQ="rnd_$(printf 'G%.0s' {1..20})"
 RENDER_SUFFIX="_API""_KEY"
 RENDER_REAL_PY3="$(command -v python3)"
 
@@ -2045,7 +2048,8 @@ render_run() {
 
 render_leak_free() {
     local out="$1" val
-    for val in "$RENDER_KEY_DEDICATED" "$RENDER_KEY_BASHRC" "$RENDER_KEY_PROFILE"; do
+    for val in "$RENDER_KEY_DEDICATED" "$RENDER_KEY_BASHRC" "$RENDER_KEY_PROFILE" \
+        "$RENDER_KEY_F_DQ" "$RENDER_KEY_F_SQ"; do
         [[ "$out" != *"$val"* ]] || return 1
     done
     return 0
@@ -2137,6 +2141,55 @@ if [ "$RC_RENDER" -ne 0 ] \
     ok "render-api-key: sem origens o service set env e pulado e o arquivo dedicado nao e criado"
 else
     ko "render-api-key: sem origens o service set env e pulado e o arquivo dedicado nao e criado (exit obtido $RC_RENDER)"
+    printf '      saida: %s\n' "$OUT_RENDER"
+fi
+
+# T-F — arquivo dedicado com ASPAS (incidente 11/12/2026: valor copiado dos rc
+# com aspas): aspas externas CASADAS sao removidas no formato cru; só-aspas
+# ("") vira vazio e cai no fallback rc (tratado como ausente).
+SBX_RF1="$(render_sandbox rf1)"
+printf '"%s"\n' "$RENDER_KEY_F_DQ" > "$SBX_RF1/secret/render-api-key"
+chmod 600 "$SBX_RF1/secret/render-api-key"
+render_run "$SBX_RF1"
+if [ "$RC_RENDER" -ne 0 ] \
+    && [ "$(cat "$SBX_RF1/capture" 2>/dev/null)" = "$RENDER_KEY_F_DQ" ] \
+    && [[ "$OUT_RENDER" == *"arquivo dedicado"* ]] \
+    && [ ! -e "$SBX_RF1/rc-probe" ] \
+    && render_leak_free "$OUT_RENDER"; then
+    ok "render-api-key: aspas duplas externas casadas removidas do arquivo dedicado"
+else
+    ko "render-api-key: aspas duplas externas casadas removidas do arquivo dedicado (exit obtido $RC_RENDER)"
+    printf '      saida: %s\n' "$OUT_RENDER"
+fi
+
+SBX_RF2="$(render_sandbox rf2)"
+printf "'%s'\n" "$RENDER_KEY_F_SQ" > "$SBX_RF2/secret/render-api-key"
+chmod 600 "$SBX_RF2/secret/render-api-key"
+render_run "$SBX_RF2"
+if [ "$RC_RENDER" -ne 0 ] \
+    && [ "$(cat "$SBX_RF2/capture" 2>/dev/null)" = "$RENDER_KEY_F_SQ" ] \
+    && [[ "$OUT_RENDER" == *"arquivo dedicado"* ]] \
+    && [ ! -e "$SBX_RF2/rc-probe" ] \
+    && render_leak_free "$OUT_RENDER"; then
+    ok "render-api-key: aspas simples externas casadas removidas do arquivo dedicado"
+else
+    ko "render-api-key: aspas simples externas casadas removidas do arquivo dedicado (exit obtido $RC_RENDER)"
+    printf '      saida: %s\n' "$OUT_RENDER"
+fi
+
+SBX_RF3="$(render_sandbox rf3)"
+printf '%s\n' '""' > "$SBX_RF3/secret/render-api-key"
+chmod 600 "$SBX_RF3/secret/render-api-key"
+render_rc "$SBX_RF3/rc/bashrc" "$RENDER_KEY_BASHRC"
+render_run "$SBX_RF3"
+if [ "$RC_RENDER" -ne 0 ] \
+    && [ "$(cat "$SBX_RF3/capture" 2>/dev/null)" = "$RENDER_KEY_BASHRC" ] \
+    && [[ "$OUT_RENDER" == *"shell rc"* ]] \
+    && [ -f "$SBX_RF3/secret/render-api-key" ] \
+    && render_leak_free "$OUT_RENDER"; then
+    ok "render-api-key: só aspas no arquivo dedicado e tratado como ausente (fallback rc)"
+else
+    ko "render-api-key: só aspas no arquivo dedicado e tratado como ausente (fallback rc) (exit obtido $RC_RENDER)"
     printf '      saida: %s\n' "$OUT_RENDER"
 fi
 
