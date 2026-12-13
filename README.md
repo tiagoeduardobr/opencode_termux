@@ -20,37 +20,44 @@ mode do próprio CLI (OpenCode 2) — com notificação push.
 
 ```text
 opencode_termux/
-├── .config/opencode/              ← GLOBAL: skills, agentes, config (symlink de ~/.config/opencode)
-│   ├── opencode.jsonc             ← config global do opencode
-│   ├── package.json               ← dependências de skills (npm)
-│   ├── opencode-version.txt       ← versão do CLI gravada pelo setup (auditável)
-│   ├── skills/                    ← 50 skills (24 globais + 14 do obra/superpowers + 10 upstream + 2 unificadas)
-│   └── agents/                    ← subagentes (git-commit, code-review, task-planner, dev, task-build)
-├── opencode.json                  ← config DO PROJETO (skills path, permissions)
-├── run-opentunnel.sh              ← launcher OpenTunnel — executado dentro do proot
+├── .config/opencode/                  ← GLOBAL: skills, agentes, config (symlink de ~/.config/opencode)
+│   ├── opencode.jsonc                 ← config global do opencode
+│   ├── package.json                   ← dependências de skills (npm)
+│   ├── opencode-version.txt           ← versão do CLI gravada pelo setup (auditável)
+│   ├── skills/                        ← 50 skills (24 globais + 14 do obra/superpowers + 10 upstream + 2 unificadas)
+│   └── agents/                        ← subagentes (git-commit, code-review, task-planner, dev, task-build)
+├── opencode.json                      ← config DO PROJETO (skills path, permissions)
+├── run-opentunnel.sh                  ← launcher OpenTunnel — executado dentro do proot
 ├── bin/
-│   ├── opencode-tunnel.sh         ← wrapper Termux fire-and-forget (sobe proot + launcher)
-│   ├── opencode-tunnel-stop.sh    ← stop canônico (service stop + cleanup zombie-aware)
-│   ├── termux-ssh.sh              ← inicia sshd + notifica IP
-│   ├── termux-ssh-stop.sh         ← para sshd
-│   ├── limpar-opencode.sh         ← limpeza manual do DB/cache do opencode
-│   └── opencode-update.sh         ← atualiza o OpenCode V2 (@latest) e grava a versão instalada
-├── shell/aliases.sh               ← aliases bash
-├── scripts/setup.sh               ← setup em device novo (backup, symlink, npm install)
-├── docs/                          ← documentação de referência
-│   ├── AGENTS_TEMPLATE.md         ← template de AGENTS.md para projetos
-│   ├── MULTI_AGENT_ORCHESTRATION.md ← orquestração multi-agente
+│   ├── opencode-tunnel.sh             ← wrapper Termux fire-and-forget (sobe proot + launcher)
+│   ├── opencode-tunnel-stop.sh        ← stop canônico (service stop + cleanup zombie-aware)
+│   ├── termux-ssh.sh                  ← inicia sshd + notifica IP
+│   ├── termux-ssh-stop.sh             ← para sshd
+│   ├── limpar-opencode.sh             ← limpeza manual do DB/cache do opencode
+│   └── opencode-update.sh             ← atualiza o OpenCode V2 (npm) e grava a versão instalada
+├── shell/
+│   └── aliases.sh                     ← aliases bash (opencode_tunnel, opencode_tunnel_stop, termux_ssh, termux_ssh_stop, limpar_opencode, opencode_update)
+├── scripts/
+│   ├── setup.sh                       ← setup em device novo (backup, symlink, npm install)
+│   ├── secret-scan.sh                 ← scanner de segredos do pre-commit (fonte da verdade; hook é wrapper fino)
+│   └── secret-scan.test.sh            ← testes herméticos dos scripts (scanner, setup, limpar, update, launcher)
+├── docs/                              ← documentação de referência
+│   ├── AGENTS_TEMPLATE.md             ← template de AGENTS.md para projetos
+│   ├── MULTI_AGENT_ORCHESTRATION.md   ← orquestração multi-agente
 │   ├── opencode-v2-migration-notes.md ← notas da migração para o OpenCode 2
-│   ├── decisions/                 ← ADRs (decisões arquiteturais)
+│   ├── decisions/                     ← ADRs (decisões arquiteturais, ADR-001 a ADR-010)
+│   ├── brainstorming/                 ← registros de brainstorming (ex.: design dos agentes V2)
 │   ├── proot-distro/
-│   │   └── README.md              ← docs completas do proot-distro
+│   │   └── README.md                  ← docs completas do proot-distro
 │   └── termux/
-│       ├── filesystem-layout.md   ← paths, $PREFIX, $TMPDIR
-│       ├── termux-notification.md ← API de notificações
-│       └── ssh-sftp-access.md     ← referência SSH/SFTP
-├── AI_HANDOVER.md                 ← handover entre sessões
-├── .env                           ← configurações reais
-└── .env.example                   ← template de configuração
+│       ├── filesystem-layout.md       ← paths, $PREFIX, $TMPDIR
+│       ├── termux-notification.md     ← API de notificações
+│       └── ssh-sftp-access.md         ← referência SSH/SFTP
+├── AI_HANDOVER.md                     ← handover entre sessões
+├── .env                               ← config real (NTFY_TOPIC, PROJECT_DIR, SSH_PORT)
+├── .env.example                       ← template
+├── README.md                          ← tutorial completo
+└── AGENTS.md                          ← guia para agentes de IA
 ```
 
 > **📌 Como funciona**: `~/.config/opencode/` → symlink → `opencode_termux/.config/opencode/`
@@ -335,7 +342,7 @@ O CLI tem um bug conhecido onde Ctrl+C não termina o processo (#21505). Com Fir
 
 ## Dependências (device)
 
-- `@opencode/cli` via npm (OpenCode 2, 2.4.x), dentro do proot Ubuntu — o canal `latest` fornece o binário `opencode2-latest` (versão registrada em `.config/opencode/opencode-version.txt`)
+- `@opencode/cli` via npm (OpenCode 2), dentro do proot Ubuntu — o canal `latest` fornece o binário `opencode2-latest` (versão instalada registrada em `.config/opencode/opencode-version.txt`)
 - `proot-distro` + distro ubuntu (`--shared-tmp` nos logins que compartilham `/tmp`)
 - Termux:API (app `com.termux.api`) — sem ele a notificação local fica degradada (a URL pública continua chegando pelo ntfy)
 - Nenhum túnel externo e nenhum binário avulso: o túnel é o service mode do próprio CLI
@@ -433,8 +440,9 @@ Variáveis (via `.env` ou env var):
 
 Atualiza o OpenCode V2 para a versão `@latest` do npm — uso:
 `opencode-update.sh [--check] [--yes]`. O `/update` do TUI **não funciona dentro
-do proot**; o script roda `npm install @opencode/cli@latest @opencode/cli-linux-arm64@latest`
-no prefixo do V2 (o symlink `/usr/local/bin/opencode2-latest` permanece válido após o
+do proot**; o script roda `npm install @opencode/cli@$LATEST @opencode/cli-linux-arm64@$LATEST`
+(versão resolvida por `latest_version()` — não `@latest` independente) no prefixo do V2
+(o symlink `/usr/local/bin/opencode2-latest` permanece válido após o
 update) e re-executa dentro do proot quando invocado do Termux. Verifica a versão
 efetiva do binário após instalar e grava a versão **instalada** (nunca a do registry)
 em `.config/opencode/opencode-version.txt`. Reinicie o túnel depois
@@ -530,7 +538,7 @@ O OpenCode suporta [NVIDIA NIM](https://build.nvidia.com) como provedor de infer
 | Preciso instalar algum túnel externo? | Não — o túnel é o service mode do próprio CLI (OpenTunnel). |
 | A senha vai na notificação ntfy? | **Sim** — a notificação traz URL + senha **e o pairing link** no corpo (one-time, expira ~5 min — útil se lido imediatamente; se expirar, re-rodar `opencode_tunnel` respondendo S; tópico aleatório = credencial). O handoff local segue como fallback. |
 | Como limpar o DB/cache do opencode? | `limpar_opencode` (ou `bin/limpar-opencode.sh`) — para o serviço, remove o arquivo do DB e preserva auth/config/cache. Veja a seção [Referência](#referência). |
-| Como atualizar o OpenCode V2? | O `/update` do TUI **não funciona dentro do proot** — use `opencode_update` (ou `bin/opencode-update.sh`). Ele instala `@latest` no prefixo do V2, verifica a versão efetiva do binário e grava em `.config/opencode/opencode-version.txt`. Depois reinicie o túnel (`opencode_tunnel_stop && opencode_tunnel`). `--check` só reporta, sem instalar. |
+| Como atualizar o OpenCode V2? | O `/update` do TUI **não funciona dentro do proot** — use `opencode_update` (ou `bin/opencode-update.sh`). Ele instala a versão mais recente **resolvida** do registry (pin `@$LATEST` nos dois pacotes) no prefixo do V2, verifica a versão efetiva do binário e grava em `.config/opencode/opencode-version.txt`. Depois reinicie o túnel (`opencode_tunnel_stop && opencode_tunnel`). `--check` só reporta, sem instalar. |
 | Preciso de API key da Anthropic? | Não necessariamente — use NVIDIA NIM (gratuito), OpenAI, ou outros provedores via `/connect`. Veja a seção [NVIDIA NIM](#nvidia-nim--modelos-gratuitos). |
 | Como usar NVIDIA NIM (gratuito)? | Obtenha API key em build.nvidia.com, use `/connect nvidia` no OpenCode ou configure `provider.nvidia` em `opencode.json`. |
 | Posso usar outros provedores além da Anthropic? | Sim — OpenCode suporta OpenAI, Google Gemini, NVIDIA NIM, e outros via `/connect`. Configure o provider em `opencode.json`. |

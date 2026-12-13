@@ -661,6 +661,8 @@ Casos mais relevantes:
 
 **Nota de versão (04/12/2026):** `.config/opencode/opencode-version.txt` driftou — o Gate 3 de uma validação anterior persistiu 2.4.4 — e foi regravado com a resolução real do registry: `npm view @opencode/cli@latest version` → **2.4.5**, mesma fonte do §4 do setup; o arquivo nunca carrega literal congelado.
 
+[12/12/2026: superado — hoje a fonte preferencial é o binário/prefixo; ver §12.15]
+
 ### 12.9 Prompt do pair (08/12/2026)
 
 O `pair --remote --yes` era reemitido a cada execução do launcher e o pairing link é **one-time** (expira em 5 min) — o link novo a cada restart confundia o usuário. O wrapper `bin/opencode-tunnel.sh` passou a perguntar `Executar pair --remote? [S/n]` antes de lançar (default **S**; stdin não-terminal não pergunta e não pula) e repassa a resposta via `OPENCODE_SKIP_PAIR=1`: o launcher pula o `pair` e, mesmo assim, grava o handoff do pair com nota explicativa — contrato dos 3 handoffs preservado (a URL pública vem do `status.txt` da execução anterior, com guard de consistência `<route>.<dominio>`; o wrapper não valida a nota como URL). A validação funcional é de device: o usuário responde `n` no próximo restart (o launcher não é re-executado para teste — reiniciaria o daemon da sessão ativa).
@@ -713,10 +715,22 @@ A pedido do usuário, o corpo da notificação ntfy passou a incluir também o p
 
 **Testes:** §41 do `scripts/secret-scan.test.sh` (T-A..T-F; T-F cobre as aspas do incidente) — herméticos via shim de python3 que reescreve os paths fixos `/root/.*` para o sandbox (os rc REAIS nunca são abertos) e stub do binário que captura o valor de `service set env` por igualdade (NUNCA impresso); cobre precedência, fallback, vazio→ausente, rc nem consultado (probe) e `missing` com `service set env` pulado.
 
+### 12.15 opencode-update: criação do script/alias e precedência de 3 níveis no setup (10/12/2026)
+
+**Criação do script/alias:** o `/update` do TUI não funciona dentro do proot (não atualiza o prefixo npm do V2, que vive no filesystem do Termux). O `bin/opencode-update.sh` + alias `opencode_update` passaram a fazer o update via `npm install` no prefixo npm do V2 (`$OPENCODE_V2_PREFIX`, default `/data/data/com.termux/files/usr/opt/opencode-v2-latest`), com verificação da versão **efetiva** do binário e gravação da versão **instalada** (nunca a do registry) em `.config/opencode/opencode-version.txt`. Commit `162d7ea` (11/12/2026).
+
+**Fix do drift version.txt (medido 10/12/2026):** o setup gravou **2.4.5** (registry, `npm view`) em `opencode-version.txt` com o binário instalado em **2.2.6** — o arquivo versionado passou a mentir. A resolução da versão no `scripts/setup.sh` passou a ser de **3 níveis**, lendo a versão REAL instalada:
+
+1. **Binário no PATH** (`opencode2-latest --version`) — fonte de verdade quando o setup roda dentro do proot (onde node/npm vivem);
+2. **`package.json` do prefixo npm do V2** — path do Termux, legível do Termux **nativo**: é o nível que corrige o fluxo documentado de device novo, onde o setup roda no Termux e o binário NÃO está no PATH;
+3. **`npm view`** — último fallback (o registry deriva com o tempo; nunca congelar um literal).
+
+**Fixes subsequentes** (EBADPLATFORM do npm do Termux, pin da MESMA versão resolvida nos dois pacotes, postinstall com shim `.termux-os-linux-shim.cjs`, auto-reparo de instalação ilegível): §12.13. Chave Render em arquivo dedicado (mesma leva de fixes): §12.14.
+
 ---
 
 ## Referências
 
 - Plano: `.opencode/plans/20261022_1023_migracao-opencode-2.0.md`
 - Evidência do binário V2 extraído: `/tmp/opencode/v2inspect/` (`strings.txt`, `package/bin/opencode`)
-- ADR da migração: `docs/decisions/ADR-010-migracao-opencode-v2-ga.md` (criado na T16)
+- ADR da migração: `docs/decisions/ADR-010-migracao-opencode-v2-ga.md` (backfill 12/12/2026 — reconstruído destas notas; a T16 não o materializou)

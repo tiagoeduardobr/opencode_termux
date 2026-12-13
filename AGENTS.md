@@ -6,34 +6,44 @@ Repositório auto-contido que centraliza scripts Termux + config OpenCode global
 
 ```text
 opencode_termux/
-├── .config/opencode/           ← GLOBAL (symlink de ~/.config/opencode/)
-│   ├── opencode.jsonc          ← config global do opencode
-│   ├── package.json            ← dependências de skills (npm)
-│   ├── skills/                 ← 50 skills (24 globais + 14 do obra/superpowers + 10 upstream + 2 unificadas)
-│   └── agents/                 ← subagentes (git-commit, code-review, task-planner, dev, task-build)
-├── opencode.json               ← config DO PROJETO (skills path, permissions)
-├── run-opentunnel.sh           ← launcher OpenTunnel — executado dentro do proot
+├── .config/opencode/                  ← GLOBAL: skills, agentes, config (symlink de ~/.config/opencode)
+│   ├── opencode.jsonc                 ← config global do opencode
+│   ├── package.json                   ← dependências de skills (npm)
+│   ├── opencode-version.txt           ← versão do CLI gravada pelo setup (auditável)
+│   ├── skills/                        ← 50 skills (24 globais + 14 do obra/superpowers + 10 upstream + 2 unificadas)
+│   └── agents/                        ← subagentes (git-commit, code-review, task-planner, dev, task-build)
+├── opencode.json                      ← config DO PROJETO (skills path, permissions)
+├── run-opentunnel.sh                  ← launcher OpenTunnel — executado dentro do proot
 ├── bin/
-│   ├── opencode-tunnel.sh      ← wrapper Termux fire-and-forget (sobe proot + launcher)
-│   ├── opencode-tunnel-stop.sh ← stop canônico (service stop + cleanup zombie-aware)
-│   ├── termux-ssh.sh           ← inicia sshd + notifica IP
-│   ├── termux-ssh-stop.sh      ← para sshd
-│   ├── limpar-opencode.sh      ← limpeza manual do DB/cache do opencode
-│   └── opencode-update.sh      ← atualiza o OpenCode V2 (@latest) e grava a versão instalada
+│   ├── opencode-tunnel.sh             ← wrapper Termux fire-and-forget (sobe proot + launcher)
+│   ├── opencode-tunnel-stop.sh        ← stop canônico (service stop + cleanup zombie-aware)
+│   ├── termux-ssh.sh                  ← inicia sshd + notifica IP
+│   ├── termux-ssh-stop.sh             ← para sshd
+│   ├── limpar-opencode.sh             ← limpeza manual do DB/cache do opencode
+│   └── opencode-update.sh             ← atualiza o OpenCode V2 (npm) e grava a versão instalada
 ├── shell/
-│   └── aliases.sh              ← aliases bash (opencode_tunnel, opencode_tunnel_stop, termux_ssh, termux_ssh_stop, limpar_opencode, opencode_update)
+│   └── aliases.sh                     ← aliases bash (opencode_tunnel, opencode_tunnel_stop, termux_ssh, termux_ssh_stop, limpar_opencode, opencode_update)
 ├── scripts/
-│   └── setup.sh                ← setup em device novo (backup, symlink, npm install)
-├── docs/                       ← documentação de referência
-│   ├── opencode-v2-migration-notes.md   ← notas da migração
-│   ├── proot-distro/README.md           ← login, --shared-tmp, distros, troubleshooting
-│   ├── termux/                          ← filesystem-layout, termux-notification, ssh-sftp-access
-│   ├── AGENTS_TEMPLATE.md               ← template de agentes
-│   └── MULTI_AGENT_ORCHESTRATION.md     ← orquestração multi-agente
-├── .env                        ← config real (NTFY_TOPIC, PROJECT_DIR, SSH_PORT)
-├── .env.example                ← template
-├── README.md                   ← tutorial completo
-└── AGENTS.md                   ← este arquivo
+│   ├── setup.sh                       ← setup em device novo (backup, symlink, npm install)
+│   ├── secret-scan.sh                 ← scanner de segredos do pre-commit (fonte da verdade; hook é wrapper fino)
+│   └── secret-scan.test.sh            ← testes herméticos dos scripts (scanner, setup, limpar, update, launcher)
+├── docs/                              ← documentação de referência
+│   ├── AGENTS_TEMPLATE.md             ← template de AGENTS.md para projetos
+│   ├── MULTI_AGENT_ORCHESTRATION.md   ← orquestração multi-agente
+│   ├── opencode-v2-migration-notes.md ← notas da migração para o OpenCode 2
+│   ├── decisions/                     ← ADRs (decisões arquiteturais, ADR-001 a ADR-010)
+│   ├── brainstorming/                 ← registros de brainstorming (ex.: design dos agentes V2)
+│   ├── proot-distro/
+│   │   └── README.md                  ← docs completas do proot-distro
+│   └── termux/
+│       ├── filesystem-layout.md       ← paths, $PREFIX, $TMPDIR
+│       ├── termux-notification.md     ← API de notificações
+│       └── ssh-sftp-access.md         ← referência SSH/SFTP
+├── AI_HANDOVER.md                     ← handover entre sessões
+├── .env                               ← config real (NTFY_TOPIC, PROJECT_DIR, SSH_PORT)
+├── .env.example                       ← template
+├── README.md                          ← tutorial completo
+└── AGENTS.md                          ← guia para agentes de IA
 ```
 
 ## Arquitetura de Config
@@ -159,8 +169,9 @@ Variáveis (via `.env` ou env var):
 Atualiza o OpenCode V2 para a versão `@latest` do npm — uso:
 `opencode-update.sh [--check] [--yes]`. O `/update` do TUI **não funciona dentro
 do proot** (não atualiza o prefixo npm do V2, que vive no filesystem do Termux):
-o script roda `npm install @opencode/cli@latest @opencode/cli-linux-arm64@latest`
-no prefixo do V2 (o symlink `/usr/local/bin/opencode2-latest` permanece válido após
+o script roda `npm install @opencode/cli@$LATEST @opencode/cli-linux-arm64@$LATEST`
+(versão resolvida por `latest_version()` — não `@latest` independente) no prefixo
+do V2 (o symlink `/usr/local/bin/opencode2-latest` permanece válido após
 o update). Invocado direto do Termux, re-executa dentro do proot. Verifica a versão
 **efetiva** do binário após instalar e grava a versão **instalada** (nunca a do
 registry) em `.config/opencode/opencode-version.txt` — atualize o arquivo versionado
@@ -204,7 +215,7 @@ Lista completa: `opencode.json` permission.skill.
 
 ## Dependências (device)
 
-- `@opencode/cli` via npm (V2, 2.4.x), dentro do proot Ubuntu — o canal `latest` fornece o binário `opencode2-latest` (versão registrada em `.config/opencode/opencode-version.txt`)
+- `@opencode/cli` via npm (V2), dentro do proot Ubuntu — o canal `latest` fornece o binário `opencode2-latest` (versão instalada registrada em `.config/opencode/opencode-version.txt`)
 - `proot-distro` + distro ubuntu (`--shared-tmp` nos logins que compartilham `/tmp`)
 - Termux:API (app `com.termux.api`) — sem ele a notificação local fica degradada (a URL pública continua chegando pelo ntfy)
 - Nenhum pacote `opencode-linux-arm64` e nenhum binário de túnel externo: o túnel é o service mode do próprio CLI V2
@@ -299,7 +310,7 @@ para acesso offline e versionamento no repositório.
 | `docs/MULTI_AGENT_ORCHESTRATION.md` | Orquestração, RBAC, circuit breaker, anti-padrões | Agentes e skills |
 | `docs/opencode-v2-migration-notes.md` | Notas da migração para o V2/service mode | Registro de decisões |
 | `docs/AGENTS_TEMPLATE.md` | Template de agentes | Criação/edição de subagentes |
-| `docs/decisions/` (ADR-001 a ADR-009) | Decisões arquiteturais do workflow | Contexto de decisões |
+| `docs/decisions/` (ADR-001 a ADR-010) | Decisões arquiteturais do workflow | Contexto de decisões |
 
 > **Staleness**: As docs de `proot-distro/` e `termux/` são cópias estáticas de
 > repositórios externos. Data de snapshot: **19/06/2026**. Se alguma ferramenta
@@ -381,9 +392,9 @@ Registro curto e atual; o histórico completo de versões e melhorias vive no gi
 - Scripts canônicos: `run-opentunnel.sh`, `bin/opencode-tunnel.sh`, `bin/opencode-tunnel-stop.sh`, `bin/limpar-opencode.sh` — stop zombie-aware e limpeza de órfãos por padrão
 - Plugin/SDK globais alinhados ao V2 (`@opencode/plugin`, `@opencode/sdk`)
 - O stop canônico nunca mata por padrão amplo de nome (usa PID file + varredura zombie-aware dentro do proot)
-- `bin/opencode-update.sh` + alias `opencode_update`: atualiza o V2 via npm no prefixo do Termux (o `/update` do TUI não funciona no proot) e grava a versão INSTALADA em `opencode-version.txt`; o setup passou a preferir `opencode2-latest --version` ao `npm view` (fix do drift medido 10/12/2026: arquivo 2.4.5 × instalado 2.2.6)
+- `bin/opencode-update.sh` + alias `opencode_update`: atualiza o V2 via npm no prefixo do Termux (o `/update` do TUI não funciona no proot), pina a MESMA versão resolvida nos dois pacotes e roda o postinstall com shim + auto-reparo (detalhes em `docs/opencode-v2-migration-notes.md` §12.13) e grava a versão INSTALADA em `opencode-version.txt`; o setup resolve a versão em 3 níveis — binário no PATH (`opencode2-latest --version`) > `package.json` do prefixo npm do V2 (nível que corrige o fluxo Termux nativo, onde o binário não está no PATH) > `npm view` como último fallback (fix do drift medido 10/12/2026: arquivo 2.4.5 × instalado 2.2.6; §12.15)
 - Prompts dos agentes: budget de granulação multi-dimensional (6 dimensões) como critério de roteamento e gate no `task-build`; failure modes (posse, ordem de efeitos, modo do arquivo, comportamento real da CLI) no `dev`
-- ADRs 001–009 registram as decisões do workflow em `docs/decisions/`
+- ADRs 001–010 registram as decisões do workflow em `docs/decisions/`
 
 Para o registro completo da migração e das decisões, consulte `docs/opencode-v2-migration-notes.md`, `docs/decisions/` e o histórico do git.
 
