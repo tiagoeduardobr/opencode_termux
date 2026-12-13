@@ -4,6 +4,16 @@
 > (`~/.local/share/opencode/opencode.db`, ~856MB + WAL 279MB) para preservar
 > contexto para agentes futuros que não terão acesso ao histórico.
 
+## Estado corrente (pointer)
+
+Este arquivo permanece como **snapshot de agosto/2026** (não é mantido) — o
+estado vigente do OpenCode/device está em `AGENTS.md` (seção "Dependências"),
+`docs/opencode-v2-migration-notes.md` (registro completo da migração V2, §1–§12.15)
+e `docs/decisions/ADR-010-migracao-opencode-v2-ga.md` (decisão da migração — completa
+a T22/T23 do plano `.opencode/plans/20261022_1023_migracao-opencode-2.0.md`, que pedia
+aqui um bloco "Migração V2" datado + link ao ADR-010; registrado por pointer para não
+reescrever o snapshot).
+
 ## Propósito
 
 Preservar contexto de sessão para agentes futuros. O OpenCode DB cresceu demais
