@@ -394,6 +394,7 @@ Registro curto e atual; o histórico completo de versões e melhorias vive no gi
 - O stop canônico nunca mata por padrão amplo de nome (usa PID file + varredura zombie-aware dentro do proot)
 - `bin/opencode-update.sh` + alias `opencode_update`: atualiza o V2 via npm no prefixo do Termux (o `/update` do TUI não funciona no proot), pina a MESMA versão resolvida nos dois pacotes e roda o postinstall com shim + auto-reparo (detalhes em `docs/opencode-v2-migration-notes.md` §12.13) e grava a versão INSTALADA em `opencode-version.txt`; o setup resolve a versão em 3 níveis — binário no PATH (`opencode2-latest --version`) > `package.json` do prefixo npm do V2 (nível que corrige o fluxo Termux nativo, onde o binário não está no PATH) > `npm view` como último fallback (fix do drift medido 10/12/2026: arquivo 2.4.5 × instalado 2.2.6; §12.15)
 - Prompts dos agentes: budget de granulação multi-dimensional (6 dimensões) como critério de roteamento e gate no `task-build`; failure modes (posse, ordem de efeitos, modo do arquivo, comportamento real da CLI) no `dev`
+- Merges em `main` são `--no-ff` com mensagem descritiva do conteúdo; branches de feature/fix são preservadas após o merge (nunca deletadas); PRs não fazem parte do fluxo (decisão do usuário)
 - ADRs 001–010 registram as decisões do workflow em `docs/decisions/`
 
 Para o registro completo da migração e das decisões, consulte `docs/opencode-v2-migration-notes.md`, `docs/decisions/` e o histórico do git.
