@@ -233,12 +233,12 @@ Perguntar ao usuário o que fazer:
 
 **Se estamos em `feature/*`:**
 - `"Push"` — executa `git push`
-- `"Merge + push (Recommended)"` — faz `git checkout main && git merge <branch>` + `git push`
+- `"Merge + push (Recommended)"` — faz `git checkout main && git merge --no-ff <branch> -m "Merge branch '<branch>': <descrição do conteúdo em inglês>"` + `git push` (política AGENTS.md: merges em `main` são `--no-ff` com mensagem descritiva)
 - `"Nada"` — apenas notifica
 
-**Regra:** Se o usuário escolher `"Merge + push"`, após o merge bem-sucedido, **sempre** executar `git branch -d <branch>` automaticamente. Se a deleção do branch falhar (não totalmente mergeado), usar a **question tool**:
-- `"Forçar deleção"` — executa `git branch -D <branch>`
-- `"Manter branch"` — apenas notifica
+**Regra:** Se o usuário escolher `"Merge + push"`, após o merge bem-sucedido, **PRESERVAR a branch mesclada** (nunca deletar — política AGENTS.md "Registro de Mudanças Recentes": branches de feature/fix são preservadas após o merge). Oferecer deleção SOMENTE se o usuário pedir explicitamente; nesse caso, se a deleção falhar (não totalmente mergeado), usar a **question tool**:
+- `"Forçar deleção"` — executa `git branch -D <branch>` (apenas com pedido explícito do usuário)
+- `"Manter branch"` — apenas notifica (default recomendado)
 
 ### 4. Verificação de stale branches
 
@@ -246,10 +246,10 @@ Executar:
 ```
 git branch --merged main | grep -v "main\|*"
 ```
-Se houver branches listadas, usar a **question tool** (header: `"Branches stale detectadas"`):
-- `"Deletar todas (Recommended)"` — executa `git branch -D` para cada uma
-- `"Deletar selecionadas"` — lista cada branch como opção e deleta as escolhidas
-- `"Manter todas"` — apenas notifica
+Se houver branches listadas, **listar/reportar as branches mescladas para o usuário decidir** — NUNCA deletar sem pedido explícito (e nunca `git branch -D` em branch com trabalho não mesclado — política AGENTS.md "Registro de Mudanças Recentes"). Usar a **question tool** (header: `"Branches stale detectadas"`):
+- `"Manter todas (Recommended)"` — apenas notifica (preservação é o default)
+- `"Deletar selecionadas"` — apenas se o usuário pedir explicitamente; lista cada branch como opção e deleta as escolhidas
+- `"Deletar todas"` — apenas se o usuário pedir explicitamente; executa `git branch -D` para cada uma
 
 ## Regras
 
@@ -257,7 +257,7 @@ Se houver branches listadas, usar a **question tool** (header: `"Branches stale 
 - **NÃO executar verificações de qualidade (black, flake8, pytest).** Estas são tratadas pelo `code-review` antes de você ser chamado.
 - **NUNCA fazer push sem perguntar.** Sempre usar a question tool para confirmar.
 - **SEMPRE detectar contexto de branch** antes de oferecer opções de push/merge.
-- **Se merge for feito, a limpeza da branch é OBRIGATÓRIA.** Não ofereça opção de pular.
+- **Se merge for feito, a preservação da branch é o DEFAULT.** Deleção é opt-in (somente pedido explícito do usuário) — política AGENTS.md "Registro de Mudanças Recentes".
 - **O passo 0 é obrigatório: se work tree estiver limpo, USE A QUESTION TOOL.** Não prossiga, não retorne resumo, não tome decisão sem resposta do usuário.
 
 ### Anti-padrões de Commit

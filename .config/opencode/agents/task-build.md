@@ -647,7 +647,7 @@ Diferente do state hashing (mesmo output) — aqui é falha geral de qualidade.
 
 ### Cleanup on failure
 Se o pipeline falhar (dev não consegue após 3 tentativas, ou usuário escolhe "Parar build"):
-- NÃO deletar a branch automaticamente (pode haver trabalho parcial)
+- NÃO deletar a branch automaticamente (pode haver trabalho parcial — o default recomendado é PRESERVAR; deleção é opt-in, somente pedido explícito do usuário — política AGENTS.md "Registro de Mudanças Recentes")
 - Usar QUESTION TOOL:
   - Header: `"Pipeline falhou"`
   - Options:
