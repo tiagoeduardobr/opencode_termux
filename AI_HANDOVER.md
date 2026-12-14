@@ -80,6 +80,7 @@ Reescrita do stop script (32→140 linhas) com:
 | `run-opentunnel.sh` | Dentro do proot | Service mode: `service start` + `pair --remote --yes` + notificação ntfy |
 | `bin/opencode-tunnel-stop.sh` | Host Termux | Stop canônico: `service stop` + limpeza zombie-aware de órfãos |
 | `bin/limpar-opencode.sh` | Host Termux | Limpeza manual do DB/cache do OpenCode (por remoção do arquivo) |
+| `bin/opencode-update.sh` | Host Termux (re-exec no proot) | Atualiza o OpenCode V2 via npm no prefixo do Termux (o `/update` do TUI não funciona no proot) |
 | `bin/termux-ssh.sh` | Host Termux | Inicia sshd para acesso remoto |
 | `bin/termux-ssh-stop.sh` | Host Termux | Para sshd |
 
@@ -100,11 +101,17 @@ Reescrita do stop script (32→140 linhas) com:
 ## Decisões Documentadas
 
 - Ver `docs/decisions/` (ADR-001 a ADR-008, mais ADR-009 se já criado)
+
+> **[13/12/2026:** hoje existem **ADR-001 a ADR-010** + índice `docs/decisions/README.md` (a migração V2 é o ADR-010, com backfill 12/12/2026).]
+
 - Ver `docs/MULTI_AGENT_ORCHESTRATION.md` para orquestração completa
 
 ## Pendências / Conhecimento Útil
 
 - **DB do OpenCode**: para excluir, `rm ~/.local/share/opencode/opencode.db ~/.local/share/opencode/opencode.db-wal ~/.local/share/opencode/opencode.db-shm`
+
+> **[13/12/2026:** superado — hoje o caminho canônico é o alias `limpar_opencode` (`bin/limpar-opencode.sh`) — para o serviço (fail-closed se em execução), remove o DB EFETIVO (`OPENCODE_DB` > `OPENCODE_TUNNEL_DB` > padrão), recria vazio via `stats`; ver AGENTS.md.]
+
 - **Recriar contexto do stop script**: plano detalhado `20260814_1142_stop-script-zombies.md` (removido do working tree; histórico no git — `git log -- .opencode/plans/`)
 - **Testes integrados**: todos validados no device (4 cenários descritos acima)
 
@@ -120,6 +127,8 @@ o cutover para o OpenCode 2 (service mode), a fonte da versão vigente passou a
 ser `.config/opencode/opencode-version.txt`.
 
 ### Decisões de Workflow (vigentes)
+
+> **[13/12/2026:** superado — hoje os merges em main são `--no-ff` com branch PRESERVADA (nunca deletada); "usuário nunca quer PRs" continua valendo; evidência: `git log --merges` (commits de merge) e branches mescladas preservadas localmente; política documentada em AGENTS.md (Registro de Mudanças Recentes).]
 
 - **Merge direto sempre**: usuário nunca quer PRs — merges são fast-forward
 - **Pattern de upgrade**: branch `feature/upgrade-opencode-X-Y-Z` → npm install → dev edita → git-commit commit + merge + delete branch
@@ -273,3 +282,5 @@ Porta padrão: 8022. Autenticação via senha (`passwd`).
 ---
 
 *Documento gerado em 2026-08-17. Atualizar após mudanças significativas no repositório.*
+
+> **[13/12/2026:** manutenção corrente limitada à seção "Estado corrente (pointer)" no topo; o restante permanece snapshot de agosto/2026.]
