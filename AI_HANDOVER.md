@@ -14,6 +14,8 @@ a T22/T23 do plano `.opencode/plans/20261022_1023_migracao-opencode-2.0.md`, que
 aqui um bloco "Migração V2" datado + link ao ADR-010; registrado por pointer para não
 reescrever o snapshot).
 
+> Registrado em 13/12/2026 — ver `docs/decisions/README.md` para o índice de ADRs.
+
 ## Propósito
 
 Preservar contexto de sessão para agentes futuros. O OpenCode DB cresceu demais
