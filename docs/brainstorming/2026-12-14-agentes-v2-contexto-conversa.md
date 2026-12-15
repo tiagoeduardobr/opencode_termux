@@ -134,6 +134,7 @@ de cada tipo de decisão e como os prompts sincronizam com ela.
   versão resolvida (não `@latest` independente); npm 11 tem gate `allowScripts`.
 - **DNS do proot**: `getaddrinfo` (SSH) falha quando o resolver perde AAAA →
   `single-request-reopen` no resolv.conf + `AddressFamily inet` no ssh config.
+  (proveniência: migration notes §12.16)
 - **Ambiente NÃO propaga** pelo `proot-distro login` — todo runtime config via
   `.env` do repo lido pelo launcher.
 - **DB compartilhado** túnel/TUI (decisão 07/12/2026); daemons com
