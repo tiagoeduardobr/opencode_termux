@@ -727,6 +727,18 @@ A pedido do usuário, o corpo da notificação ntfy passou a incluir também o p
 
 **Fixes subsequentes** (EBADPLATFORM do npm do Termux, pin da MESMA versão resolvida nos dois pacotes, postinstall com shim `.termux-os-linux-shim.cjs`, auto-reparo de instalação ilegível): §12.13. Chave Render em arquivo dedicado (mesma leva de fixes): §12.14.
 
+### 12.16 Mitigação DNS do proot: getaddrinfo/AAAA (14/12/2026)
+
+**Fato medido (14/12/2026):** o `git push` falhava 2× com `ssh: Could not resolve hostname github.com: Temporary failure in name resolution` (EAI_AGAIN). Diagnóstico: `getent hosts`/`gethostbyname` (só A) FUNCIONAVA; `getaddrinfo` (A+AAAA em paralelo, path do SSH) FALHAVA; probe python isolado: `AF_INET` OK (`4.228.31.150`), `AF_INET6` FALHAVA `[Errno -3]` — o resolver (`8.8.8.8`/`8.8.4.4`) entregava A mas a resposta AAAA se perdia.
+
+**Mitigação aplicada (device, fora do repo):** backup `/etc/resolv.conf.bak-20261212`; `options single-request-reopen timeout:2 attempts:3` no `/etc/resolv.conf` (append); `/root/.ssh/config` criado (`600`) com `Host github.com` + `AddressFamily inet` (força só-A no ssh, contorna o AAAA perdido).
+
+**Verificação:** `AF_UNSPEC` passou a retornar o A; `ssh -T git@github.com` autenticou (`Hi tiagoeduardobr!`); o `git push` pendente (`3be7419`+`f8de249`) subiu sem erros.
+
+**Rollback:** `cp /etc/resolv.conf.bak-20261212 /etc/resolv.conf` (o `AddressFamily inet` pode permanecer).
+
+**Nota:** mudança de SISTEMA do device (não versionada no repo) — registrada aqui por ser condição de rede do fluxo git dos agentes.
+
 ---
 
 ## Referências
